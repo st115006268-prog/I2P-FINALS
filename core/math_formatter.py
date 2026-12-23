@@ -1,4 +1,4 @@
-"""
+r"""
 math_formatter.py - Converts scientific and LaTeX math notation to clean, beautifully readable Unicode & Markdown.
 Handles inline equations ($...$, \(...\)), display equations ($$...$$, \[...\]), fractions, Greek symbols,
 superscripts, subscripts, roots, and physical units so that Markdown renderers display formulas crisply.

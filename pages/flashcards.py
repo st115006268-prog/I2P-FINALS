@@ -1,907 +1,438 @@
+"""Flashcards page — decks, AI-generated decks and the quiz launcher."""
 from __future__ import annotations
 
+import asyncio
+from typing import Callable, Optional
+
 import flet as ft
-from styles import (
-    PRIMARY_TEAL,
-    LIGHT_TEAL,
-    TEXT_DARK,
-    TEXT_GREY,
-    BORDER_COLOR,
-    PAGE_BG,
-    HERO_BG,
-    MINT_BTN,
+
+from styles import C, WHITE
+from pages.app import APP
+from pages.backend import client, state
+from pages.components import (
+    card, confirm, danger_button, dialog, dropdown, empty_state, ghost_button, icon_button, page_header,
+    primary_button, secondary_button, segmented, soft_button, text_field, txt,
 )
 from pages.sidebar import build_sidebar
 
+ACCENTS = ["#13766B", "#6366F1", "#F59E0B", "#EC4899", "#3B82F6", "#5B5BD6", "#0EA5E9", "#84CC16"]
 
-def build_flashcards_view(switch_tab, page: ft.Page | None = None) -> ft.Container:
-    from pages import backend
 
-    active_subtab = {"value": "flashcards"}
-    search_query = {"value": ""}
-    decks_list = backend.api_get_decks()
+# ---------------------------------------------------------------- AI flashcards dialog (also used by the chat)
+def open_ai_deck_dialog(source: str = "", title: str = "", deck_id: Optional[int] = None,
+                        on_done: Optional[Callable[[dict], None]] = None) -> None:
+    """Generate flashcards with Gemini from a topic or pasted notes."""
+    source_f = text_field("Topic or notes", source, "e.g. “Photosynthesis” or paste your lecture notes…",
+                          multiline=True, min_lines=5, max_lines=10)
+    title_f = text_field("Deck title (optional)", title[:60], "Leave empty to name it automatically", expand=True)
+    subject_f = text_field("Subject (optional)", "", "e.g. Biology", expand=True)
+    count_dd = dropdown("Number of cards", "10", [(str(n), f"{n} cards") for n in (5, 8, 10, 15, 20, 30)],
+                        width=150)
+    status = txt("", 13, C.MUTED)
+    progress = ft.ProgressBar(visible=False, color=C.PRIMARY, bgcolor=C.BORDER)
+    st = {"busy": False}
 
-    def reload_decks():
-        nonlocal decks_list
-        decks_list = backend.api_get_decks()
-
-    def get_active_hero_deck() -> dict | None:
-        if not decks_list:
-            return None
-        found = next((d for d in decks_list if d.get("deck_id") == backend.CURRENT_DECK_ID), None)
-        return found if found is not None else decks_list[0]
-
-    def study_deck(deck_id: int | None, mode: str = "flashcards"):
-        if deck_id is not None:
-            backend.CURRENT_DECK_ID = deck_id
-        backend.CURRENT_STUDY_MODE = mode
-        switch_tab("studyview")
-
-    def open_new_deck_dialog(e=None):
-        if page is None:
+    async def generate(_):
+        if st["busy"]:
             return
-        title_tf = ft.TextField(label="Deck Title", hint_text="e.g. Calculus II", autofocus=True)
-        subj_tf = ft.TextField(label="Subject", hint_text="e.g. Mathematics")
-        q_tf = ft.TextField(label="First Card Question", hint_text="e.g. What is the fundamental theorem?")
-        a_tf = ft.TextField(label="First Card Answer", hint_text="e.g. Links differentiation and integration.")
-
-        def close_dialog(e=None):
-            dlg.open = False
-            try:
-                page.close(dlg)
-            except Exception:
-                pass
-            try:
-                page.pop_dialog(dlg)
-            except Exception:
-                pass
-            try:
-                dlg.update()
-            except Exception:
-                pass
-            try:
-                page.update()
-            except Exception:
-                pass
-
-        def save_deck(_):
-            t_val = (title_tf.value or "").strip()
-            if not t_val:
-                title_tf.error_text = "Please enter a deck title"
-                title_tf.update()
-                return
-            s_val = (subj_tf.value or "General Study").strip()
-            created = backend.api_create_deck(title=t_val, subject=s_val, accent="#13766B", progress=0.0)
-            q_val = (q_tf.value or "").strip()
-            a_val = (a_tf.value or "").strip()
-            if q_val and a_val and "deck_id" in created:
-                backend.api_add_flashcard(created["deck_id"], q_val, a_val)
-            if "deck_id" in created:
-                backend.CURRENT_DECK_ID = created["deck_id"]
-            reload_decks()
-            close_dialog()
-            render_decks(update=True)
-
-        dlg = ft.AlertDialog(
-            title=ft.Text("Create New Deck", weight=ft.FontWeight.BOLD),
-            content=ft.Container(
-                width=420,
-                content=ft.Column([title_tf, subj_tf, q_tf, a_tf], spacing=12, tight=True),
-            ),
-            actions=[
-                ft.TextButton("Cancel", on_click=close_dialog),
-                ft.FilledButton("Create Deck", bgcolor=PRIMARY_TEAL, color=ft.Colors.WHITE, on_click=save_deck),
-            ],
-        )
-        page.show_dialog(dlg)
-
-
-    def open_edit_deck_dialog(deck_data: dict):
-        if page is None:
+        text = (source_f.value or "").strip()
+        if not text:
+            source_f.error_text = "Type a topic or paste some notes first."
+            source_f.update()
             return
-        did = deck_data.get("deck_id", 1)
-        title_tf = ft.TextField(label="Deck Title", value=deck_data.get("title", ""), expand=True)
-        subj_tf = ft.TextField(label="Subject", value=deck_data.get("subject", "General Study"), expand=True)
-
-        cards_data = backend.api_get_deck_cards(did)
-        card_fields: list[dict] = []
-        cards_col = ft.Column(spacing=10, scroll=ft.ScrollMode.AUTO, height=260)
-
-        def rebuild_card_rows():
-            rows = []
-            for idx, cf in enumerate(card_fields):
-                if cf.get("deleted"):
-                    continue
-                q_input = cf["q"]
-                a_input = cf["a"]
-
-                def make_delete_handler(item_ref):
-                    def _del(_e):
-                        item_ref["deleted"] = True
-                        rebuild_card_rows()
-                        page.update()
-                    return _del
-
-                rows.append(
-                    ft.Container(
-                        bgcolor="#F9FAFB",
-                        border=ft.Border.all(1, BORDER_COLOR),
-                        border_radius=10,
-                        padding=10,
-                        content=ft.Column(
-                            spacing=8,
-                            controls=[
-                                ft.Row(
-                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                    controls=[
-                                        ft.Text(f"Card #{idx + 1}", size=12, weight=ft.FontWeight.BOLD, color=PRIMARY_TEAL),
-                                        ft.IconButton(
-                                            icon=ft.Icons.DELETE_OUTLINE,
-                                            icon_size=18,
-                                            icon_color="#DC2626",
-                                            tooltip="Delete card",
-                                            on_click=make_delete_handler(cf),
-                                        ),
-                                    ],
-                                ),
-                                q_input,
-                                a_input,
-                            ],
-                        ),
-                    )
-                )
-            if not rows:
-                rows.append(
-                    ft.Text("No cards yet. Add a new card below!", size=13, color=TEXT_GREY)
-                )
-            cards_col.controls = rows
-
-        for c in cards_data:
-            card_fields.append({
-                "card_id": c.get("card_id"),
-                "q": ft.TextField(label="Question", value=c.get("question", ""), dense=True),
-                "a": ft.TextField(label="Answer", value=c.get("answer", ""), dense=True),
-                "deleted": False,
-            })
-
-        rebuild_card_rows()
-
-        new_q_tf = ft.TextField(label="New Card Question", hint_text="Enter question...", dense=True, expand=True)
-        new_a_tf = ft.TextField(label="New Card Answer", hint_text="Enter answer...", dense=True, expand=True)
-
-        def add_card_inline(_):
-            nq = (new_q_tf.value or "").strip()
-            na = (new_a_tf.value or "").strip()
-            if not nq or not na:
-                return
-            card_fields.append({
-                "card_id": None,
-                "q": ft.TextField(label="Question", value=nq, dense=True),
-                "a": ft.TextField(label="Answer", value=na, dense=True),
-                "deleted": False,
-            })
-            new_q_tf.value = ""
-            new_a_tf.value = ""
-            rebuild_card_rows()
-            page.update()
-
-        def save_changes(_):
-            new_t = (title_tf.value or "").strip() or deck_data.get("title", "Untitled Deck")
-            new_s = (subj_tf.value or "").strip() or deck_data.get("subject", "General Study")
-
-            # Also save any text sitting in the "New Card" inputs if the user typed it and clicked Save directly
-            pending_q = (new_q_tf.value or "").strip()
-            pending_a = (new_a_tf.value or "").strip()
-            if pending_q and pending_a:
-                card_fields.append({
-                    "card_id": None,
-                    "q": ft.TextField(value=pending_q),
-                    "a": ft.TextField(value=pending_a),
-                    "deleted": False,
-                })
-
-            for cf in card_fields:
-                cid = cf.get("card_id")
-                if cf.get("deleted"):
-                    if cid is not None:
-                        backend.api_delete_flashcard(cid)
-                    continue
-                qv = (cf["q"].value or "").strip()
-                av = (cf["a"].value or "").strip()
-                if not qv or not av:
-                    continue
-                if cid is not None:
-                    backend.api_update_flashcard(cid, question=qv, answer=av)
-                else:
-                    backend.api_add_flashcard(did, qv, av)
-
-            # Recompute progress safely with updated card count
-            updated_cards = backend.api_get_deck_cards(did)
-            total_c = len(updated_cards)
-            if total_c == 0:
-                last_idx = 0
-                new_prog = 0.0
-            else:
-                old_prog = float(deck_data.get("progress", 0.0))
-                orig_last = int(deck_data.get("last_card_idx", 0))
-                last_idx = max(0, min(orig_last, total_c - 1))
-                if old_prog == 0.0:
-                    new_prog = 0.0
-                else:
-                    new_prog = round(min(1.0, (last_idx + 1) / total_c), 2)
-
-            backend.api_update_deck(did, title=new_t, subject=new_s, progress=new_prog, last_card_idx=last_idx)
-            backend.CURRENT_DECK_ID = did
-            reload_decks()
-            close_dialog()
-            render_decks(update=True)
-
-        def close_dialog(e=None):
-            dlg.open = False
-            try:
-                page.close(dlg)
-            except Exception:
-                pass
-            try:
-                page.pop_dialog(dlg)
-            except Exception:
-                pass
-            try:
-                dlg.update()
-            except Exception:
-                pass
-            try:
-                page.update()
-            except Exception:
-                pass
-
-        dlg = ft.AlertDialog(
-            title=ft.Text(f"Edit Deck · {deck_data.get('title', '')}", weight=ft.FontWeight.BOLD),
-            content=ft.Container(
-                width=520,
-                content=ft.Column(
-                    spacing=12,
-                    tight=True,
-                    controls=[
-                        ft.Row([title_tf, subj_tf], spacing=10),
-                        ft.Divider(height=1, color=BORDER_COLOR),
-                        ft.Text("Cards in this deck", size=14, weight=ft.FontWeight.W_600, color=TEXT_DARK),
-                        cards_col,
-                        ft.Divider(height=1, color=BORDER_COLOR),
-                        ft.Text("Add a new card", size=13, weight=ft.FontWeight.W_600, color=PRIMARY_TEAL),
-                        ft.Row([new_q_tf, new_a_tf], spacing=8),
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.END,
-                            controls=[
-                                ft.TextButton(
-                                    "+ Add card to list",
-                                    on_click=add_card_inline,
-                                )
-                            ],
-                        ),
-                    ],
-                ),
-            ),
-            actions=[
-                ft.TextButton("Cancel", on_click=close_dialog),
-                ft.FilledButton("Save Changes", bgcolor=PRIMARY_TEAL, color=ft.Colors.WHITE, on_click=save_changes),
-            ],
-        )
-        page.show_dialog(dlg)
-
-    def create_ai_suggested_deck(e=None):
-        created = backend.api_create_deck(
-            title=f"AI Review #{len(decks_list) + 1}",
-            subject="AI Generated · Active Recall",
-            accent="#5B5BD6",
-            progress=0.33,
-        )
-        if "deck_id" in created:
-            did = created["deck_id"]
-            backend.api_add_flashcard(
-                did,
-                "What is active recall?",
-                "Actively stimulating memory during the learning process.",
+        st["busy"] = True
+        source_f.error_text = None
+        progress.visible = True
+        status.value = "Gemini is writing your flashcards…"
+        APP.page.update()
+        try:
+            result = await asyncio.to_thread(
+                client.api_ai_generate_deck, text, int(count_dd.value or 10),
+                (title_f.value or "").strip(), (subject_f.value or "").strip(), deck_id,
             )
-            backend.api_add_flashcard(
-                did,
-                "What is spaced repetition?",
-                "Reviewing information at systematically increasing intervals.",
-            )
-            backend.api_add_flashcard(
-                did,
-                "Why is interleaving effective?",
-                "Mixing different topics strengthens concept discrimination and long-term transfer.",
-            )
-            backend.CURRENT_DECK_ID = did
-        reload_decks()
-        render_decks(update=True)
-
-    def deck_card(deck_data: dict) -> ft.Container:
-        accent_color = deck_data.get("accent", "#13766B")
-        title = deck_data.get("title", "Untitled Deck")
-        subtitle = deck_data.get("subtitle", "")
-        progress_val = float(deck_data.get("progress", 0.0))
-        deck_id = deck_data.get("deck_id")
-        card_count = int(deck_data.get("card_count", 0))
-        last_idx = int(deck_data.get("last_card_idx", 0))
-        if card_count > 0 and last_idx + 1 < card_count and progress_val >= 1.0:
-            progress_val = round((last_idx + 1) / card_count, 2)
-        pct_str = f"{int(round(progress_val * 100))}%"
-        if card_count == 0:
-            card_pos_str = "0 cards · 0%"
-        else:
-            cur_card = min(last_idx + 1, card_count)
-            card_pos_str = f"Card {cur_card} of {card_count} · {pct_str}"
-
-        return ft.Container(
-            expand=True,
-            height=238,
-            bgcolor=ft.Colors.WHITE,
-            border=ft.Border.all(1, BORDER_COLOR),
-            border_radius=16,
-            padding=24,
-            shadow=ft.BoxShadow(
-                blur_radius=6,
-                color="#08111827",
-                offset=ft.Offset(0, 2),
-            ),
-            content=ft.Column(
-                spacing=0,
-                controls=[
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Container(
-                                width=34,
-                                height=4,
-                                bgcolor=accent_color,
-                                border_radius=2,
-                            ),
-                            ft.Text(card_pos_str, size=11.5, color=TEXT_GREY, weight=ft.FontWeight.W_500),
-                        ],
-                    ),
-                    ft.Container(height=14),
-                    ft.Text(title, size=18, weight=ft.FontWeight.BOLD, color=TEXT_DARK),
-                    ft.Container(height=6),
-                    ft.Container(
-                        height=36,
-                        alignment=ft.Alignment.TOP_LEFT,
-                        content=ft.Text(subtitle, size=13, color=TEXT_GREY),
-                    ),
-                    ft.Container(height=10),
-                    ft.ProgressBar(
-                        value=progress_val,
-                        color=accent_color,
-                        bgcolor="#E5E7EB",
-                        height=6,
-                        border_radius=3,
-                    ),
-                    ft.Container(expand=True),
-                    ft.Row(
-                        spacing=8,
-                        controls=[
-                            ft.Button(
-                                content=ft.Text(
-                                    "Study",
-                                    color=ft.Colors.WHITE,
-                                    size=13,
-                                    weight=ft.FontWeight.W_600,
-                                ),
-                                bgcolor=PRIMARY_TEAL,
-                                style=ft.ButtonStyle(
-                                    shape=ft.RoundedRectangleBorder(radius=8),
-                                    padding=ft.Padding.symmetric(horizontal=18, vertical=10),
-                                    elevation=0,
-                                ),
-                                on_click=lambda _, did=deck_id: study_deck(did, "flashcards"),
-                            ),
-                            ft.Button(
-                                content=ft.Text(
-                                    "Quiz",
-                                    color=PRIMARY_TEAL,
-                                    size=13,
-                                    weight=ft.FontWeight.W_600,
-                                ),
-                                bgcolor=ft.Colors.WHITE,
-                                style=ft.ButtonStyle(
-                                    shape=ft.RoundedRectangleBorder(radius=8),
-                                    side=ft.BorderSide(1, "#D1D5DB"),
-                                    padding=ft.Padding.symmetric(horizontal=16, vertical=10),
-                                    elevation=0,
-                                ),
-                                on_click=lambda _, did=deck_id: study_deck(did, "quiz"),
-                            ),
-                            ft.Button(
-                                content=ft.Text(
-                                    "Edit",
-                                    color=PRIMARY_TEAL,
-                                    size=13,
-                                    weight=ft.FontWeight.W_600,
-                                ),
-                                bgcolor=ft.Colors.WHITE,
-                                style=ft.ButtonStyle(
-                                    shape=ft.RoundedRectangleBorder(radius=8),
-                                    side=ft.BorderSide(1, "#D1D5DB"),
-                                    padding=ft.Padding.symmetric(horizontal=16, vertical=10),
-                                    elevation=0,
-                                ),
-                                on_click=lambda _, d=deck_data: open_edit_deck_dialog(d),
-                            ),
-                        ],
-                    ),
-                ],
-            ),
-        )
-
-    def create_deck_card() -> ft.Container:
-        return ft.Container(
-            expand=True,
-            height=238,
-            bgcolor="#E7F4F1",
-            border=ft.Border.all(1.5, "#8EC5BE"),
-            border_radius=16,
-            padding=24,
-            alignment=ft.Alignment.CENTER,
-            ink=True,
-            on_click=open_new_deck_dialog,
-            content=ft.Column(
-                alignment=ft.MainAxisAlignment.CENTER,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=14,
-                controls=[
-                    ft.Container(
-                        content=ft.Icon(ft.Icons.ADD, color=PRIMARY_TEAL, size=22),
-                        bgcolor=ft.Colors.WHITE,
-                        border_radius=12,
-                        width=44,
-                        height=44,
-                        alignment=ft.Alignment.CENTER,
-                    ),
-                    ft.Text(
-                        "Create new deck",
-                        size=15,
-                        weight=ft.FontWeight.BOLD,
-                        color=PRIMARY_TEAL,
-                    ),
-                ],
-            ),
-        )
-
-    decks_count_text = ft.Text(f"{len(decks_list)} decks", size=14, color=TEXT_GREY)
-    decks_rows = ft.Column(spacing=20)
-    quiz_decks_rows = ft.Column(spacing=14)
-
-    hero_title_text = ft.Text("", size=22, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE)
-    hero_sub_text = ft.Text("Continue studying", size=13, color="#A7C4BE")
-    hero_btn_label = ft.Text("Continue studying", size=14, color=HERO_BG, weight=ft.FontWeight.BOLD)
-
-    def on_hero_click(_):
-        hd = get_active_hero_deck()
-        if hd and hd.get("deck_id"):
-            study_deck(hd.get("deck_id"), "flashcards")
-        else:
-            open_new_deck_dialog()
-
-    hero_btn = ft.Button(
-        bgcolor=MINT_BTN,
-        style=ft.ButtonStyle(
-            shape=ft.RoundedRectangleBorder(radius=10),
-            padding=ft.Padding.symmetric(horizontal=22, vertical=14),
-            elevation=0,
-        ),
-        content=hero_btn_label,
-        on_click=on_hero_click,
-    )
-
-    def sync_hero_banner():
-        hd = get_active_hero_deck()
-        if not hd:
-            hero_title_text.value = "No flashcard decks yet"
-            hero_sub_text.value = "Create your first deck to practice active recall with spaced repetition"
-            hero_btn_label.value = "Create deck"
+        except Exception as exc:
+            st["busy"] = False
+            progress.visible = False
+            status.value = f"⚠️ {exc}"
+            status.color = C.DANGER
+            APP.page.update()
             return
-        c_cnt = int(hd.get("card_count", 0))
-        last_i = int(hd.get("last_card_idx", 0))
-        prog_val = float(hd.get("progress", 0.0))
-        if c_cnt > 0 and last_i + 1 < c_cnt and prog_val >= 1.0:
-            prog_val = round((last_i + 1) / c_cnt, 2)
-        c_word = "card" if c_cnt == 1 else "cards"
-        hero_title_text.value = f"{hd.get('title', 'Untitled')} · {c_cnt} {c_word}"
-        if c_cnt == 0:
-            hero_sub_text.value = "No cards in this deck yet · Add cards to begin studying"
-            hero_btn_label.value = "Add cards"
+        APP.close_dialog()
+        state.CURRENT_DECK_ID = result["deck_id"]
+        msg = f"Created {result['created']} flashcards."
+        if result.get("note"):
+            APP.toast(result["note"], kind="warning", title=msg, duration=8)
         else:
-            cur_card = min(last_i + 1, c_cnt)
-            hero_sub_text.value = (
-                f"Continue studying · Last on card {cur_card} of {c_cnt} "
-                f"({int(round(prog_val * 100))}% complete)"
-            )
-            hero_btn_label.value = "Continue studying"
+            APP.toast(msg, kind="success", title="AI flashcards ready",
+                      actions=[("Study now", lambda: APP.go("/studyview"))])
+        if on_done:
+            on_done(result)
+        else:
+            APP.reload() if APP.route in ("/flashcards", "/studyview") else None
 
-    def render_decks(update: bool = True):
-        sync_hero_banner()
-        q = search_query["value"].strip().lower()
-        filtered = [
-            d
-            for d in decks_list
-            if not q or q in d["title"].lower() or q in d["subtitle"].lower()
-        ]
-        decks_count_text.value = (
-            f"{len(filtered)} deck" if len(filtered) == 1 else f"{len(filtered)} decks"
-        )
-
-        cards: list[ft.Control] = [deck_card(d) for d in filtered]
-        cards.append(create_deck_card())
-
-        rows = []
-        for i in range(0, len(cards), 3):
-            row_items = cards[i : i + 3]
-            while len(row_items) < 3:
-                row_items.append(ft.Container(expand=True))
-            rows.append(ft.Row(spacing=20, controls=row_items))
-
-        decks_rows.controls = rows
-
-        # Also populate the Quiz subtab list so users can launch any deck's quiz from the Quiz tab
-        q_rows = []
-        for d in filtered:
-            did = d.get("deck_id")
-            q_rows.append(
-                ft.Container(
-                    bgcolor="#F9FAFB",
-                    border=ft.Border.all(1, BORDER_COLOR),
-                    border_radius=12,
-                    padding=ft.Padding.symmetric(horizontal=20, vertical=16),
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[
-                            ft.Column(
-                                spacing=4,
-                                controls=[
-                                    ft.Text(d["title"], size=16, weight=ft.FontWeight.BOLD, color=TEXT_DARK),
-                                    ft.Text(d["subtitle"], size=13, color=TEXT_GREY),
-                                ],
-                            ),
-                            ft.Button(
-                                bgcolor=PRIMARY_TEAL,
-                                style=ft.ButtonStyle(
-                                    shape=ft.RoundedRectangleBorder(radius=10),
-                                    padding=ft.Padding.symmetric(horizontal=18, vertical=10),
-                                ),
-                                content=ft.Text(
-                                    f"Start {d['title']} Quiz",
-                                    color=ft.Colors.WHITE,
-                                    weight=ft.FontWeight.W_600,
-                                ),
-                                on_click=lambda _, deck_id=did: study_deck(deck_id, "quiz"),
-                            ),
-                        ],
-                    ),
-                )
-            )
-        if not q_rows:
-            q_rows = [
-                ft.Container(
-                    padding=40,
-                    alignment=ft.Alignment.CENTER,
-                    content=ft.Column(
-                        [
-                            ft.Icon(ft.Icons.LAYERS_OUTLINED, size=40, color=TEXT_GREY),
-                            ft.Text("No decks available for quiz yet.", size=16, weight=ft.FontWeight.BOLD, color=TEXT_DARK),
-                            ft.Text("Create a deck with cards to start quizzing!", size=13, color=TEXT_GREY),
-                        ],
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=6,
-                    ),
-                )
-            ]
-        quiz_decks_rows.controls = q_rows
-
-        if update and page is not None:
-            page.update()
-
-    def on_search(e: ft.ControlEvent):
-        search_query["value"] = e.control.value or ""
-        render_decks(update=True)
-
-    # Top white header bar
-    top_header = ft.Container(
-        bgcolor=ft.Colors.WHITE,
-        border=ft.Border.only(bottom=ft.BorderSide(1, BORDER_COLOR)),
-        padding=ft.Padding.symmetric(horizontal=36, vertical=20),
-        content=ft.Row(
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Column(
-                    spacing=4,
-                    controls=[
-                        ft.Text(
-                            "Flashcards",
-                            size=24,
-                            weight=ft.FontWeight.BOLD,
-                            color=TEXT_DARK,
-                        ),
-                        ft.Text(
-                            "Your decks and quizzes", size=14, color=TEXT_GREY
-                        ),
-                    ],
-                ),
-                ft.Row(
-                    spacing=12,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Container(
-                            width=240,
-                            height=42,
-                            bgcolor="#F9FAFB",
-                            border=ft.Border.all(1, BORDER_COLOR),
-                            border_radius=10,
-                            padding=ft.Padding.symmetric(horizontal=12),
-                            content=ft.Row(
-                                spacing=8,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    ft.Icon(
-                                        ft.Icons.SEARCH, size=18, color=TEXT_GREY
-                                    ),
-                                    ft.TextField(
-                                        hint_text="Search decks",
-                                        text_size=14,
-                                        hint_style=ft.TextStyle(
-                                            size=14, color=TEXT_GREY
-                                        ),
-                                        border=ft.InputBorder.NONE,
-                                        bgcolor=ft.Colors.TRANSPARENT,
-                                        dense=True,
-                                        expand=True,
-                                        content_padding=ft.Padding.symmetric(
-                                            vertical=10
-                                        ),
-                                        on_change=on_search,
-                                    ),
-                                ],
-                            ),
-                        ),
-                        ft.Button(
-                            height=42,
-                            bgcolor=LIGHT_TEAL,
-                            on_click=create_ai_suggested_deck,
-                            style=ft.ButtonStyle(
-                                shape=ft.RoundedRectangleBorder(radius=10),
-                                padding=ft.Padding.symmetric(horizontal=16),
-                                elevation=0,
-                            ),
-                            content=ft.Row(
-                                spacing=6,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    ft.Icon(
-                                        ft.Icons.AUTO_AWESOME,
-                                        size=16,
-                                        color=PRIMARY_TEAL,
-                                    ),
-                                    ft.Text(
-                                        "AI suggested deck",
-                                        size=14,
-                                        color=PRIMARY_TEAL,
-                                        weight=ft.FontWeight.W_600,
-                                    ),
-                                ],
-                            ),
-                        ),
-                        ft.Button(
-                            height=42,
-                            bgcolor=PRIMARY_TEAL,
-                            on_click=open_new_deck_dialog,
-                            style=ft.ButtonStyle(
-                                shape=ft.RoundedRectangleBorder(radius=10),
-                                padding=ft.Padding.symmetric(horizontal=18),
-                                elevation=0,
-                            ),
-                            content=ft.Row(
-                                spacing=6,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    ft.Icon(
-                                        ft.Icons.ADD,
-                                        size=18,
-                                        color=ft.Colors.WHITE,
-                                    ),
-                                    ft.Text(
-                                        "New deck",
-                                        size=14,
-                                        color=ft.Colors.WHITE,
-                                        weight=ft.FontWeight.W_600,
-                                    ),
-                                ],
-                            ),
-                        ),
-                    ],
-                ),
-            ],
-        ),
-    )
-
-    flashcards_tab = ft.Container(
-        padding=ft.Padding.symmetric(horizontal=24, vertical=10),
-        border_radius=10,
-        ink=True,
-        on_click=lambda _: set_subtab("flashcards"),
-    )
-    quiz_tab = ft.Container(
-        padding=ft.Padding.symmetric(horizontal=24, vertical=10),
-        border_radius=10,
-        ink=True,
-        on_click=lambda _: set_subtab("quiz"),
-    )
-
-    tabs_row = ft.Row(spacing=8, controls=[flashcards_tab, quiz_tab])
-
-    hero_banner = ft.Container(
-        bgcolor=HERO_BG,
-        border_radius=18,
-        padding=ft.Padding.symmetric(horizontal=32, vertical=28),
-        content=ft.Row(
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Column(
-                    spacing=8,
-                    controls=[
-                        hero_sub_text,
-                        hero_title_text,
-                    ],
-                ),
-                hero_btn,
-            ],
-        ),
-    )
-
-    decks_header = ft.Row(
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        controls=[
-            ft.Text(
-                "My decks", size=20, weight=ft.FontWeight.BOLD, color=TEXT_DARK
-            ),
-            decks_count_text,
+    hint = "Cards will be added to the current deck." if deck_id else "A new deck will be created."
+    content = ft.Column(
+        [
+            txt("Paste notes, a chapter summary or just a topic. " + hint, 13, C.MUTED),
+            source_f,
+            ft.Row([title_f, subject_f], spacing=10),
+            count_dd,
+            progress,
+            status,
         ],
-    )
-
-    quiz_placeholder = ft.Container(
-        visible=False,
-        bgcolor=ft.Colors.WHITE,
-        border=ft.Border.all(1, BORDER_COLOR),
-        border_radius=16,
-        padding=32,
-        content=ft.Column(
-            spacing=14,
-            controls=[
-                ft.Text(
-                    "Practice Quizzes",
-                    size=20,
-                    weight=ft.FontWeight.BOLD,
-                    color=TEXT_DARK,
-                ),
-                ft.Text(
-                    "Select any deck below to launch an interactive multiple-choice quiz generated from your cards.",
-                    size=14,
-                    color=TEXT_GREY,
-                ),
-                ft.Container(height=6),
-                quiz_decks_rows,
-            ],
-        ),
-    )
-
-    flashcards_section = ft.Column(
-        spacing=0,
-        controls=[
-            hero_banner,
-            ft.Container(height=28),
-            decks_header,
-            ft.Container(height=16),
-            decks_rows,
-        ],
-    )
-
-    def sync_tabs(update: bool = True):
-        is_fc = active_subtab["value"] == "flashcards"
-
-        flashcards_tab.bgcolor = ft.Colors.WHITE if is_fc else ft.Colors.TRANSPARENT
-        flashcards_tab.border = ft.Border.all(1, BORDER_COLOR) if is_fc else None
-        flashcards_tab.content = ft.Text(
-            "Flashcards",
-            size=14,
-            color=PRIMARY_TEAL if is_fc else TEXT_GREY,
-            weight=ft.FontWeight.W_600 if is_fc else ft.FontWeight.W_500,
-        )
-
-        quiz_tab.bgcolor = ft.Colors.WHITE if not is_fc else ft.Colors.TRANSPARENT
-        quiz_tab.border = ft.Border.all(1, BORDER_COLOR) if not is_fc else None
-        quiz_tab.content = ft.Text(
-            "Quiz",
-            size=14,
-            color=PRIMARY_TEAL if not is_fc else TEXT_GREY,
-            weight=ft.FontWeight.W_600 if not is_fc else ft.FontWeight.W_500,
-        )
-
-        flashcards_section.visible = is_fc
-        quiz_placeholder.visible = not is_fc
-
-        if update and page is not None:
-            page.update()
-
-    def set_subtab(val: str):
-        active_subtab["value"] = val
-        sync_tabs(update=True)
-
-    render_decks(update=False)
-    sync_tabs(update=False)
-
-    body = ft.Column(
-        expand=True,
+        spacing=12,
+        tight=True,
         scroll=ft.ScrollMode.AUTO,
-        spacing=0,
-        controls=[
-            ft.Container(
-                padding=ft.Padding.symmetric(horizontal=36, vertical=24),
-                content=ft.Column(
-                    spacing=0,
-                    controls=[
-                        tabs_row,
-                        ft.Container(height=22),
-                        flashcards_section,
-                        quiz_placeholder,
-                    ],
-                ),
-            )
-        ],
     )
+    APP.show_dialog(dialog("Generate flashcards with AI", content,
+                           [ghost_button("Cancel", lambda _: APP.close_dialog()),
+                            primary_button("Generate", generate, icon=ft.Icons.AUTO_AWESOME)],
+                           width=560, icon=ft.Icons.AUTO_AWESOME))
 
-    return ft.Container(
-        expand=True,
-        bgcolor=PAGE_BG,
-        content=ft.Column(
+
+# ---------------------------------------------------------------- page
+class FlashcardsPage:
+    def __init__(self, page: ft.Page):
+        self.page = page
+        self.tab = "decks"
+        self.query = ""
+        self.decks: list[dict] = []
+        self.body = ft.Column(spacing=0)
+        self.reload_decks()
+
+    def reload_decks(self) -> None:
+        try:
+            self.decks = client.api_get_decks()
+        except Exception as exc:
+            self.decks = []
+            APP.toast(str(exc), kind="error")
+
+    def study(self, deck_id: int, mode: str = "flashcards") -> None:
+        state.CURRENT_DECK_ID = deck_id
+        state.CURRENT_STUDY_MODE = mode
+        APP.go("/studyview")
+
+    def refresh(self) -> None:
+        self.render()
+        try:
+            self.page.update()
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ dialogs
+    def new_deck_dialog(self, _=None) -> None:
+        title_f = text_field("Deck title", "", "e.g. Calculus II", autofocus=True)
+        subj_f = text_field("Subject", "", "e.g. Mathematics")
+        q_f = text_field("First card — question (optional)", "")
+        a_f = text_field("First card — answer (optional)", "")
+        accent = {"value": ACCENTS[len(self.decks) % len(ACCENTS)]}
+        swatches = ft.Row(spacing=8)
+
+        def draw_swatches():
+            swatches.controls = [
+                ft.Container(width=26, height=26, border_radius=13, bgcolor=col, ink=True,
+                             border=ft.Border.all(3, C.INK) if col == accent["value"] else None,
+                             on_click=lambda _, c=col: pick(c))
+                for col in ACCENTS
+            ]
+
+        def pick(col):
+            accent["value"] = col
+            draw_swatches()
+            swatches.update()
+
+        draw_swatches()
+
+        def save(_):
+            t = (title_f.value or "").strip()
+            if not t:
+                title_f.error_text = "Please enter a deck title"
+                title_f.update()
+                return
+            try:
+                created = client.api_create_deck(t, (subj_f.value or "").strip() or "General Study", accent["value"])
+                q, a = (q_f.value or "").strip(), (a_f.value or "").strip()
+                if q and a:
+                    client.api_add_flashcard(created["deck_id"], q, a)
+            except Exception as exc:
+                APP.toast(str(exc), kind="error")
+                return
+            state.CURRENT_DECK_ID = created["deck_id"]
+            APP.close_dialog()
+            self.reload_decks()
+            self.refresh()
+            APP.toast(f"Deck “{t}” created.", kind="success")
+
+        APP.show_dialog(dialog(
+            "Create new deck",
+            ft.Column([title_f, subj_f, txt("Colour", 12.5, C.MUTED), swatches, q_f, a_f], spacing=12, tight=True),
+            [ghost_button("Cancel", lambda _: APP.close_dialog()), primary_button("Create deck", save)],
+            icon=ft.Icons.LAYERS_OUTLINED,
+        ))
+
+    def edit_deck_dialog(self, deck: dict) -> None:
+        did = deck["deck_id"]
+        title_f = text_field("Deck title", deck.get("title", ""), expand=True)
+        subj_f = text_field("Subject", deck.get("subject", ""), expand=True)
+        try:
+            cards_data = client.api_get_deck_cards(did)
+        except Exception:
+            cards_data = []
+        rows: list[dict] = [
+            {"card_id": c["card_id"], "q": text_field("Question", c["question"], multiline=True),
+             "a": text_field("Answer", c["answer"], multiline=True), "deleted": False}
+            for c in cards_data
+        ]
+        cards_col = ft.Column(spacing=10, scroll=ft.ScrollMode.AUTO, height=300)
+
+        def draw():
+            items = []
+            for i, r in enumerate([r for r in rows if not r["deleted"]]):
+                items.append(ft.Container(
+                    bgcolor=C.SURFACE_2, border=ft.Border.all(1, C.BORDER), border_radius=10, padding=10,
+                    content=ft.Column([
+                        ft.Row([txt(f"Card {i + 1}", 12, C.PRIMARY, ft.FontWeight.W_700),
+                                icon_button(ft.Icons.DELETE_OUTLINE, lambda _, rr=r: remove(rr), "Delete card",
+                                            color=C.DANGER, size=30)],
+                               alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                        r["q"], r["a"],
+                    ], spacing=8),
+                ))
+            cards_col.controls = items or [txt("No cards yet — add one below.", 13, C.MUTED)]
+
+        def remove(r):
+            r["deleted"] = True
+            draw()
+            cards_col.update()
+
+        def add_row(_=None):
+            rows.append({"card_id": None, "q": text_field("Question", "", multiline=True),
+                         "a": text_field("Answer", "", multiline=True), "deleted": False})
+            draw()
+            cards_col.update()
+
+        draw()
+
+        def save(_):
+            try:
+                for r in rows:
+                    q, a = (r["q"].value or "").strip(), (r["a"].value or "").strip()
+                    if r["deleted"]:
+                        if r["card_id"]:
+                            client.api_delete_flashcard(r["card_id"])
+                    elif q and a:
+                        if r["card_id"]:
+                            client.api_update_flashcard(r["card_id"], question=q, answer=a)
+                        else:
+                            client.api_add_flashcard(did, q, a)
+                client.api_update_deck(did, title=(title_f.value or "").strip() or deck["title"],
+                                       subject=(subj_f.value or "").strip() or deck["subject"])
+            except Exception as exc:
+                APP.toast(str(exc), kind="error")
+                return
+            APP.close_dialog()
+            self.reload_decks()
+            self.refresh()
+            APP.toast("Deck saved.", kind="success")
+
+        def delete_deck(_):
+            APP.close_dialog()
+
+            def do():
+                client.api_delete_deck(did)
+                self.reload_decks()
+                self.refresh()
+                APP.toast("Deck deleted.", kind="success")
+
+            confirm("Delete deck?", f"“{deck['title']}” and all its cards will be deleted.", "Delete deck", do)
+
+        def ai_more(_):
+            APP.close_dialog()
+            open_ai_deck_dialog(source=deck.get("title", ""), deck_id=did,
+                                on_done=lambda _r: (self.reload_decks(), self.refresh()))
+
+        content = ft.Column(
+            [
+                ft.Row([title_f, subj_f], spacing=10),
+                ft.Row([txt("Cards", 14, C.INK, ft.FontWeight.W_600),
+                        ft.Row([soft_button("Add with AI", ai_more, icon=ft.Icons.AUTO_AWESOME, height=34),
+                                secondary_button("Add card", add_row, icon=ft.Icons.ADD, height=34)], spacing=8)],
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                cards_col,
+            ],
+            spacing=12,
+            tight=True,
+        )
+        APP.show_dialog(dialog(
+            f"Edit deck · {deck.get('title', '')}", content,
+            [danger_button("Delete deck", delete_deck, icon=ft.Icons.DELETE_OUTLINE), ft.Container(expand=True),
+             ghost_button("Cancel", lambda _: APP.close_dialog()), primary_button("Save changes", save)],
+            width=600, icon=ft.Icons.EDIT_OUTLINED,
+        ))
+
+    # ------------------------------------------------------------ widgets
+    def deck_card(self, d: dict) -> ft.Container:
+        n = int(d.get("card_count", 0))
+        prog = float(d.get("progress", 0.0))
+        pos = "No cards yet" if n == 0 else f"Card {min(d.get('last_card_idx', 0) + 1, n)} of {n} · {int(prog * 100)}%"
+        return card(
+            ft.Column(
+                [
+                    ft.Row([ft.Container(width=34, height=4, bgcolor=d.get("accent", C.PRIMARY), border_radius=2),
+                            txt(pos, 11.5, C.MUTED, ft.FontWeight.W_500)],
+                           alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                    ft.Container(height=10),
+                    txt(d["title"], 18, C.INK, ft.FontWeight.W_700, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    txt(d.get("subtitle", ""), 13, C.MUTED, max_lines=2),
+                    ft.Container(height=8),
+                    ft.ProgressBar(value=prog, color=d.get("accent", C.PRIMARY), bgcolor=C.BORDER, bar_height=6,
+                                   border_radius=3),
+                    ft.Container(expand=True),
+                    ft.Row([
+                        primary_button("Study", lambda _, i=d["deck_id"]: self.study(i), height=36),
+                        secondary_button("Quiz", lambda _, i=d["deck_id"]: self.study(i, "quiz"), height=36),
+                        icon_button(ft.Icons.EDIT_OUTLINED, lambda _, dd=d: self.edit_deck_dialog(dd), "Edit deck"),
+                        icon_button(ft.Icons.AUTO_AWESOME, lambda _, dd=d: open_ai_deck_dialog(
+                            source=dd["title"], deck_id=dd["deck_id"],
+                            on_done=lambda _r: (self.reload_decks(), self.refresh())), "Add cards with AI",
+                            color=C.PRIMARY),
+                    ], spacing=8),
+                ],
+                spacing=2,
+            ),
+            expand=True,
+            height=236,
+        )
+
+    def create_card(self) -> ft.Container:
+        def tile(icon, label, sub, on_click, bg):
+            return ft.Container(
+                expand=True, border_radius=12, bgcolor=bg, ink=True, on_click=on_click, padding=14,
+                content=ft.Column([ft.Icon(icon, color=C.PRIMARY, size=22), txt(label, 14, C.PRIMARY,
+                                   ft.FontWeight.W_700), txt(sub, 11.5, C.MUTED)], spacing=4,
+                                  horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                  alignment=ft.MainAxisAlignment.CENTER),
+            )
+        return ft.Container(
+            expand=True, height=236, border_radius=16, border=ft.Border.all(1.5, C.PRIMARY_BORDER),
+            bgcolor=C.PRIMARY_FAINT, padding=12,
+            content=ft.Column([
+                tile(ft.Icons.AUTO_AWESOME, "Generate with AI", "From a topic or your notes",
+                     lambda _: open_ai_deck_dialog(), C.PRIMARY_SOFT),
+                tile(ft.Icons.ADD, "Create manually", "Write your own cards", self.new_deck_dialog, None),
+            ], spacing=10),
+        )
+
+    def hero(self) -> ft.Container:
+        deck = next((d for d in self.decks if d["deck_id"] == state.CURRENT_DECK_ID), self.decks[0] if self.decks
+                    else None)
+        if not deck:
+            sub, title, label = ("Start with AI: type any topic and get a ready-made deck",
+                                 "No flashcard decks yet", "Generate with AI")
+            action = lambda _: open_ai_deck_dialog()
+        elif deck["card_count"] == 0:
+            sub, title, label = ("This deck is empty", deck["title"], "Add cards with AI")
+            action = lambda _, i=deck["deck_id"], t=deck["title"]: open_ai_deck_dialog(source=t, deck_id=i)
+        else:
+            n = deck["card_count"]
+            sub = (f"Continue studying · card {min(deck['last_card_idx'] + 1, n)} of {n} "
+                   f"({int(deck['progress'] * 100)}% complete)")
+            title, label = f"{deck['title']} · {n} cards", "Continue studying"
+            action = lambda _, i=deck["deck_id"]: self.study(i)
+        return ft.Container(
+            bgcolor=C.HERO_BG, border_radius=18, padding=ft.Padding.symmetric(horizontal=32, vertical=26),
+            content=ft.Row(
+                [
+                    ft.Column([txt(sub, 13, C.HERO_SUB), txt(title, 22, C.HERO_TEXT, ft.FontWeight.W_700)],
+                              spacing=6, expand=True),
+                    ft.Container(content=txt(label, 14, C.HERO_BG if C.MODE == "light" else WHITE,
+                                             ft.FontWeight.W_700),
+                                 bgcolor=C.MINT_BTN, border_radius=10, ink=True, on_click=action,
+                                 padding=ft.Padding.symmetric(horizontal=22, vertical=14)),
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+    def render(self) -> None:
+        q = self.query.strip().lower()
+        decks = [d for d in self.decks if not q or q in d["title"].lower() or q in d.get("subject", "").lower()]
+        tabs = segmented([("decks", "Flashcards"), ("quiz", "Quiz")], self.tab, self._set_tab, item_w=130)
+
+        if self.tab == "decks":
+            cards = [self.deck_card(d) for d in decks] + [self.create_card()]
+            rows = []
+            for i in range(0, len(cards), 3):
+                chunk = cards[i:i + 3]
+                while len(chunk) < 3:
+                    chunk.append(ft.Container(expand=True))
+                rows.append(ft.Row(chunk, spacing=20))
+            section = ft.Column([
+                self.hero(),
+                ft.Container(height=24),
+                ft.Row([txt("My decks", 20, C.INK, ft.FontWeight.W_700),
+                        txt(f"{len(decks)} deck{'s' if len(decks) != 1 else ''}", 14, C.MUTED)],
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.Container(height=14),
+                ft.Column(rows, spacing=20),
+            ], spacing=0)
+        else:
+            items = []
+            for d in decks:
+                items.append(ft.Container(
+                    bgcolor=C.SURFACE, border=ft.Border.all(1, C.BORDER), border_radius=12,
+                    padding=ft.Padding.symmetric(horizontal=20, vertical=14),
+                    content=ft.Row([
+                        ft.Column([txt(d["title"], 16, C.INK, ft.FontWeight.W_700), txt(d["subtitle"], 13, C.MUTED)],
+                                  spacing=3, expand=True),
+                        primary_button("Start quiz", lambda _, i=d["deck_id"]: self.study(i, "quiz"),
+                                       icon=ft.Icons.QUIZ_OUTLINED, height=38,
+                                       disabled=d["card_count"] < 2),
+                    ]),
+                ))
+            section = card(ft.Column([
+                txt("Practice quizzes", 20, C.INK, ft.FontWeight.W_700),
+                txt("Multiple-choice questions built from your cards (needs at least 2 cards).", 13.5, C.MUTED),
+                ft.Container(height=6),
+                ft.Column(items, spacing=10) if items else empty_state(
+                    ft.Icons.QUIZ_OUTLINED, "No decks yet", "Create a deck to start quizzing."),
+            ], spacing=6), padding=28)
+
+        self.body.controls = [ft.Container(
+            padding=ft.Padding.symmetric(horizontal=36, vertical=24),
+            content=ft.Column([tabs, ft.Container(height=20), section], spacing=0),
+        )]
+
+    def _set_tab(self, tab: str) -> None:
+        self.tab = tab
+        self.refresh()
+
+    def _on_search(self, e) -> None:
+        self.query = e.control.value or ""
+        self.refresh()
+
+    def build(self) -> ft.Control:
+        search = text_field("", "", "Search decks", prefix_icon=ft.Icons.SEARCH, width=240, on_change=self._on_search)
+        header = page_header("Flashcards", "Your decks and quizzes", [
+            search,
+            soft_button("AI flashcards", lambda _: open_ai_deck_dialog(), icon=ft.Icons.AUTO_AWESOME),
+            primary_button("New deck", self.new_deck_dialog, icon=ft.Icons.ADD),
+        ])
+        self.render()
+        return ft.Row(
+            [
+                build_sidebar("flashcards"),
+                ft.Container(
+                    expand=True, bgcolor=C.BG,
+                    content=ft.Column([header, ft.Column([self.body], scroll=ft.ScrollMode.AUTO, expand=True)],
+                                      spacing=0, expand=True),
+                ),
+            ],
             spacing=0,
             expand=True,
-            controls=[top_header, body],
-        ),
-    )
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
 
 
-def get_view(page: ft.Page) -> ft.View:
-    route_map = {
-        "assistant": "/ai-assistant",
-        "flashcards": "/flashcards",
-        "planner": "/studyplanner",
-        "timer": "/studytimer",
-        "profile": "/profile",
-        "studyview": "/studyview",
-    }
-
-    def switch_tab(tab: str):
-        target = route_map.get(tab, "/")
-        if target != page.route:
-            page.go(target)
-
-    return ft.View(
-        route="/flashcards",
-        padding=0,
-        bgcolor=PAGE_BG,
-        controls=[
-            ft.Row(
-                [
-                    build_sidebar("flashcards", switch_tab, page),
-                    build_flashcards_view(switch_tab, page),
-                ],
-                expand=True,
-                spacing=0,
-                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-            )
-        ],
-    )
+def build(page: ft.Page) -> ft.Control:
+    return FlashcardsPage(page).build()
