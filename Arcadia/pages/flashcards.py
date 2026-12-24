@@ -6,7 +6,7 @@ from typing import Callable, Optional
 
 import flet as ft
 
-from styles import C, WHITE
+from styles import C, DISPLAY_FONT, WHITE, card_fan
 from pages.app import APP
 from pages.backend import client, state
 from pages.components import (
@@ -15,7 +15,7 @@ from pages.components import (
 )
 from pages.sidebar import build_sidebar
 
-ACCENTS = ["#13766B", "#6366F1", "#F59E0B", "#EC4899", "#3B82F6", "#5B5BD6", "#0EA5E9", "#84CC16"]
+ACCENTS = ["#C1121F", "#3A5585", "#D98E04", "#2F7D5B", "#7A4E9E", "#1E8FC4", "#C2571A", "#5A6580"]
 
 
 # ---------------------------------------------------------------- AI flashcards dialog (also used by the chat)
@@ -29,7 +29,7 @@ def open_ai_deck_dialog(source: str = "", title: str = "", deck_id: Optional[int
     count_dd = dropdown("Number of cards", "10", [(str(n), f"{n} cards") for n in (5, 8, 10, 15, 20, 30)],
                         width=150)
     status = txt("", 13, C.MUTED)
-    progress = ft.ProgressBar(visible=False, color=C.PRIMARY, bgcolor=C.BORDER)
+    progress = ft.ProgressBar(visible=False, color=C.PRIMARY_TEXT, bgcolor=C.BORDER)
     st = {"busy": False}
 
     async def generate(_):
@@ -191,7 +191,7 @@ class FlashcardsPage:
                 items.append(ft.Container(
                     bgcolor=C.SURFACE_2, border=ft.Border.all(1, C.BORDER), border_radius=10, padding=10,
                     content=ft.Column([
-                        ft.Row([txt(f"Card {i + 1}", 12, C.PRIMARY, ft.FontWeight.W_700),
+                        ft.Row([txt(f"Card {i + 1}", 12, C.PRIMARY_TEXT, ft.FontWeight.W_700),
                                 icon_button(ft.Icons.DELETE_OUTLINE, lambda _, rr=r: remove(rr), "Delete card",
                                             color=C.DANGER, size=30)],
                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
@@ -275,14 +275,12 @@ class FlashcardsPage:
         n = int(d.get("card_count", 0))
         prog = float(d.get("progress", 0.0))
         pos = "No cards yet" if n == 0 else f"Card {min(d.get('last_card_idx', 0) + 1, n)} of {n} · {int(prog * 100)}%"
-        return card(
-            ft.Column(
+        body = ft.Column(
                 [
-                    ft.Row([ft.Container(width=34, height=4, bgcolor=d.get("accent", C.PRIMARY), border_radius=2),
-                            txt(pos, 11.5, C.MUTED, ft.FontWeight.W_500)],
-                           alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                    ft.Container(height=10),
-                    txt(d["title"], 18, C.INK, ft.FontWeight.W_700, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ft.Row([txt(pos, 11.5, C.MUTED, ft.FontWeight.W_500)],
+                           alignment=ft.MainAxisAlignment.START),
+                    ft.Container(height=6),
+                    txt(d["title"], 19, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                     txt(d.get("subtitle", ""), 13, C.MUTED, max_lines=2),
                     ft.Container(height=8),
                     ft.ProgressBar(value=prog, color=d.get("accent", C.PRIMARY), bgcolor=C.BORDER, bar_height=6,
@@ -295,11 +293,19 @@ class FlashcardsPage:
                         icon_button(ft.Icons.AUTO_AWESOME, lambda _, dd=d: open_ai_deck_dialog(
                             source=dd["title"], deck_id=dd["deck_id"],
                             on_done=lambda _r: (self.reload_decks(), self.refresh())), "Add cards with AI",
-                            color=C.PRIMARY),
+                            color=C.PRIMARY_TEXT),
                     ], spacing=8),
                 ],
                 spacing=2,
-            ),
+            )
+        # A deck looks like the book in the logo: its colour is the spine.
+        return card(
+            ft.Row([ft.Container(width=12, bgcolor=d.get("accent", C.PRIMARY)),
+                    ft.Container(content=body, expand=True, padding=ft.Padding.only(left=20, top=22, right=20, bottom=20))],
+                   spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
+            padding=0,
+            radius=14,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             expand=True,
             height=236,
         )
@@ -308,7 +314,7 @@ class FlashcardsPage:
         def tile(icon, label, sub, on_click, bg):
             return ft.Container(
                 expand=True, border_radius=12, bgcolor=bg, ink=True, on_click=on_click, padding=14,
-                content=ft.Column([ft.Icon(icon, color=C.PRIMARY, size=22), txt(label, 14, C.PRIMARY,
+                content=ft.Column([ft.Icon(icon, color=C.PRIMARY_TEXT, size=22), txt(label, 14, C.PRIMARY_TEXT,
                                    ft.FontWeight.W_700), txt(sub, 11.5, C.MUTED)], spacing=4,
                                   horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                                   alignment=ft.MainAxisAlignment.CENTER),
@@ -320,7 +326,7 @@ class FlashcardsPage:
                 tile(ft.Icons.AUTO_AWESOME, "Generate with AI", "From a topic or your notes",
                      lambda _: open_ai_deck_dialog(), C.PRIMARY_SOFT),
                 tile(ft.Icons.ADD, "Create manually", "Write your own cards", self.new_deck_dialog, None),
-            ], spacing=10),
+            ], spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
         )
 
     def hero(self) -> ft.Container:
@@ -343,8 +349,10 @@ class FlashcardsPage:
             bgcolor=C.HERO_BG, border_radius=18, padding=ft.Padding.symmetric(horizontal=32, vertical=26),
             content=ft.Row(
                 [
-                    ft.Column([txt(sub, 13, C.HERO_SUB), txt(title, 22, C.HERO_TEXT, ft.FontWeight.W_700)],
+                    ft.Column([txt(sub, 13, C.HERO_SUB), txt(title, 24, C.HERO_TEXT, ft.FontWeight.W_700, font_family=DISPLAY_FONT)],
                               spacing=6, expand=True),
+                    card_fan(62),
+                    ft.Container(width=14),
                     ft.Container(content=txt(label, 14, C.HERO_BG if C.MODE == "light" else WHITE,
                                              ft.FontWeight.W_700),
                                  bgcolor=C.MINT_BTN, border_radius=10, ink=True, on_click=action,

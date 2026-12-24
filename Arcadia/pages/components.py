@@ -5,7 +5,7 @@ from typing import Callable, Iterable, Optional
 
 import flet as ft
 
-from styles import C, WHITE, card_shadow
+from styles import C, DISPLAY_FONT, WHITE, card_shadow
 
 from pages.app import APP
 
@@ -56,11 +56,11 @@ def primary_button(label: str, on_click=None, icon=None, **kw) -> ft.Container:
 
 
 def secondary_button(label: str, on_click=None, icon=None, **kw) -> ft.Container:
-    return _button(label, icon, on_click, C.SURFACE, C.PRIMARY, C.PRIMARY_FAINT, border=C.INPUT_BORDER, **kw)
+    return _button(label, icon, on_click, C.SURFACE, C.PRIMARY_TEXT, C.PRIMARY_FAINT, border=C.INPUT_BORDER, **kw)
 
 
 def soft_button(label: str, on_click=None, icon=None, **kw) -> ft.Container:
-    return _button(label, icon, on_click, C.PRIMARY_SOFT, C.PRIMARY, C.PRIMARY_BORDER, **kw)
+    return _button(label, icon, on_click, C.PRIMARY_SOFT, C.PRIMARY_TEXT, C.PRIMARY_BORDER, **kw)
 
 
 def danger_button(label: str, on_click=None, icon=None, **kw) -> ft.Container:
@@ -108,7 +108,7 @@ def page_header(title: str, subtitle: str = "", actions: Optional[Iterable[ft.Co
         content=ft.Row(
             [
                 ft.Column(
-                    [txt(title, 24, C.INK, ft.FontWeight.W_700), txt(subtitle, 14, C.MUTED)],
+                    [txt(title, 26, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT), txt(subtitle, 14, C.MUTED)],
                     spacing=2,
                     alignment=ft.MainAxisAlignment.CENTER,
                 ),
@@ -169,7 +169,7 @@ def segmented(options: list[tuple[str, str]], current: str, on_pick: Callable[[s
                 shadow=ft.BoxShadow(blur_radius=3, color=C.SHADOW, offset=ft.Offset(0, 1)) if sel else None,
                 on_click=lambda _, k=key: on_pick(k),
                 ink=True,
-                content=txt(label, text_size, C.PRIMARY if sel else C.MUTED,
+                content=txt(label, text_size, C.PRIMARY_TEXT if sel else C.MUTED,
                             ft.FontWeight.W_600 if sel else ft.FontWeight.W_500),
             )
         )
@@ -202,8 +202,8 @@ def dialog(title: str, content: ft.Control, actions: list[ft.Control], width: fl
     head: list[ft.Control] = []
     if icon:
         head.append(ft.Container(width=36, height=36, border_radius=10, bgcolor=C.PRIMARY_SOFT,
-                                 alignment=ft.Alignment.CENTER, content=ft.Icon(icon, size=20, color=C.PRIMARY)))
-    head.append(txt(title, 19, C.INK, ft.FontWeight.W_700))
+                                 alignment=ft.Alignment.CENTER, content=ft.Icon(icon, size=20, color=C.PRIMARY_TEXT)))
+    head.append(txt(title, 20, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT))
     if isinstance(content, ft.Column):
         content.tight = True
     return ft.AlertDialog(
@@ -250,7 +250,7 @@ def avatar(initials: str, size: float = 42, picture: str = "", bg: Optional[str]
                             content=ft.Image(src=picture, width=size, height=size))
     return ft.Container(width=size, height=size, border_radius=size / 2, bgcolor=bg or C.PRIMARY_SOFT,
                         alignment=ft.Alignment.CENTER,
-                        content=txt(initials, size * 0.36, C.PRIMARY, ft.FontWeight.W_700))
+                        content=txt(initials, size * 0.36, WHITE if bg else C.PRIMARY_TEXT, ft.FontWeight.W_700))
 
 
 def fmt_hours(h: float) -> str:

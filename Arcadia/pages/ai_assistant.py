@@ -14,7 +14,7 @@ from typing import Optional
 
 import flet as ft
 
-from styles import C, WHITE, arcadia_logo
+from styles import C, DISPLAY_FONT, WHITE, arcadia_logo
 from pages.app import APP
 from pages.backend import client, state
 from pages.components import (
@@ -130,7 +130,7 @@ class AssistantPage:
         self.attached: Optional[dict] = None
 
         self.chat_list = ft.Column(spacing=2, scroll=ft.ScrollMode.AUTO, expand=True)
-        self.title = txt("", 22, C.INK, ft.FontWeight.W_700, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+        self.title = txt("", 24, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
         self.messages = ft.Column(spacing=18)
         self.empty = self._empty_state()
         self.attachment_box = ft.Container(visible=False, padding=ft.Padding.only(bottom=10))
@@ -269,7 +269,7 @@ class AssistantPage:
                 [
                     arcadia_logo(58),
                     ft.Container(height=14),
-                    txt("What are you studying?", 26, C.INK, ft.FontWeight.W_700),
+                    txt("What are you studying?", 30, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT),
                     txt("Ask a question, attach lecture notes or a video, then turn the answer into flashcards.",
                         15, C.MUTED, text_align=ft.TextAlign.CENTER),
                     ft.Container(height=14),
@@ -323,7 +323,8 @@ class AssistantPage:
             border=ft.Border.all(1, C.BORDER),
             padding=ft.Padding.only(left=18, top=16, right=16, bottom=14),
             shadow=ft.BoxShadow(blur_radius=4, offset=ft.Offset(0, 1), color=C.SHADOW),
-            content=ft.Column([self.attachment_box, self.input, ft.Container(height=12), toolbar], spacing=0),
+            content=ft.Column([self.attachment_box, self.input, ft.Container(height=12), toolbar], spacing=0,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
         )
         return ft.Container(
             padding=ft.Padding.only(left=48, right=48, bottom=14, top=4),
@@ -350,23 +351,23 @@ class AssistantPage:
         rows = []
         for c in self.chats:
             active = c["chat_id"] == self.current.get("chat_id")
-            normal = C.SURFACE_HOVER if active else None
+            normal = C.SIDE_HOVER if active else None
             rows.append(ft.Container(
                 height=42,
                 border_radius=10,
                 bgcolor=normal,
                 padding=ft.Padding.only(left=14, right=6),
                 ink=True,
-                on_hover=None if active else hover_bg(normal, C.SURFACE_HOVER),
+                on_hover=None if active else hover_bg(normal, C.SIDE_HOVER),
                 on_click=lambda _, cid=c["chat_id"]: self.open_chat(cid),
                 content=ft.Row(
                     [
-                        ft.Icon(ft.Icons.CHAT_BUBBLE_OUTLINE, size=17, color=C.PRIMARY if active else C.SUBTLE),
-                        txt(c.get("title") or state.DEFAULT_TITLE, 14, C.INK if active else C.MUTED, expand=True,
+                        ft.Icon(ft.Icons.CHAT_BUBBLE_OUTLINE, size=17, color=WHITE if active else C.SIDE_MUTED),
+                        txt(c.get("title") or state.DEFAULT_TITLE, 14, WHITE if active else C.SIDE_TEXT, expand=True,
                             max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                         ft.Container(width=26, height=26, border_radius=6, alignment=ft.Alignment.CENTER,
                                      tooltip="Delete chat", on_click=lambda _, cid=c["chat_id"]: self._delete_chat(cid),
-                                     content=ft.Icon(ft.Icons.CLOSE, size=14, color=C.SUBTLE)),
+                                     content=ft.Icon(ft.Icons.CLOSE, size=14, color=C.SIDE_MUTED)),
                     ],
                     spacing=10,
                 ),
@@ -387,7 +388,7 @@ class AssistantPage:
                 ft.Container(
                     bgcolor=C.SURFACE, border=ft.Border.all(1, C.BORDER), border_radius=14,
                     padding=ft.Padding.symmetric(horizontal=16, vertical=12),
-                    content=ft.Row([ft.ProgressRing(width=16, height=16, stroke_width=2, color=C.PRIMARY),
+                    content=ft.Row([ft.ProgressRing(width=16, height=16, stroke_width=2, color=C.PRIMARY_TEXT),
                                     txt(value, 14, C.MUTED, italic=True)], spacing=10, tight=True),
                 )
             ])
@@ -477,7 +478,7 @@ class AssistantPage:
             self.attachment_box.content = ft.Row([ft.Container(
                 bgcolor=C.PRIMARY_SOFT, border_radius=8, padding=ft.Padding.symmetric(horizontal=12, vertical=6),
                 content=ft.Row([
-                    ft.Icon(icon, size=16, color=C.PRIMARY),
+                    ft.Icon(icon, size=16, color=C.PRIMARY_TEXT),
                     txt(name, 13, C.INK, ft.FontWeight.W_600),
                     txt(f"({size_s})", 12, C.MUTED),
                     ft.Container(content=ft.Icon(ft.Icons.CLOSE, size=14, color=C.MUTED), tooltip="Remove file",

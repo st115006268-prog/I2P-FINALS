@@ -177,7 +177,7 @@ def open_task_dialog(task: Optional[dict] = None, day: Optional[date] = None, st
         [
             title_f,
             ft.Row([
-                ft.Icon(ft.Icons.EVENT, size=18, color=C.PRIMARY), day_label, ft.Container(expand=True),
+                ft.Icon(ft.Icons.EVENT, size=18, color=C.PRIMARY_TEXT), day_label, ft.Container(expand=True),
                 secondary_button("Change date", lambda _: APP.page.show_dialog(picker), icon=ft.Icons.EDIT_CALENDAR,
                                  height=36),
             ], spacing=8),
@@ -185,7 +185,7 @@ def open_task_dialog(task: Optional[dict] = None, day: Optional[date] = None, st
                     ft.Container(width=8), end_h, txt(":", 18, C.MUTED), end_m],
                    spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ft.Row([txt("Duration:", 12.5, C.MUTED)] + [
-                ft.Container(content=txt(lbl, 12.5, C.PRIMARY, ft.FontWeight.W_600), bgcolor=C.PRIMARY_SOFT,
+                ft.Container(content=txt(lbl, 12.5, C.PRIMARY_TEXT, ft.FontWeight.W_600), bgcolor=C.PRIMARY_SOFT,
                              border_radius=8, padding=ft.Padding.symmetric(horizontal=10, vertical=5), ink=True,
                              on_click=quick(mins))
                 for lbl, mins in (("25 min", 25), ("30 min", 30), ("45 min", 45), ("1 h", 60), ("1.5 h", 90),
@@ -238,7 +238,7 @@ def open_google_calendar_dialog(on_changed: Optional[Callable[[], None]] = None)
         can_reveal_password=True,
         expand=True,
     )
-    status_line = txt("", 12.5, C.PRIMARY, visible=False)
+    status_line = txt("", 12.5, C.PRIMARY_TEXT, visible=False)
     error_line = txt("", 12.5, C.DANGER, visible=False)
     enable_api_box = ft.Container(
         visible=False,
@@ -273,7 +273,7 @@ def open_google_calendar_dialog(on_changed: Optional[Callable[[], None]] = None)
     )
     step1_holder = ft.Container()
     step2_holder = ft.Container()
-    oauth_icon = ft.Icon(ft.Icons.CHECK_CIRCLE, size=18, color=C.PRIMARY)
+    oauth_icon = ft.Icon(ft.Icons.CHECK_CIRCLE, size=18, color=C.PRIMARY_TEXT)
     oauth_status_txt = txt("Configured ✓", 12, C.MUTED)
     toggle_btn_holder = ft.Container()
     oauth_form = ft.Column(
@@ -586,7 +586,7 @@ def open_google_calendar_dialog(on_changed: Optional[Callable[[], None]] = None)
                     ft.Column(
                         [
                             txt("Step 2 · Connect Google Calendar & Tasks", 14, C.INK, ft.FontWeight.W_600),
-                            txt(step2_sub, 12.5, C.PRIMARY if cal_ok else C.MUTED),
+                            txt(step2_sub, 12.5, C.PRIMARY_TEXT if cal_ok else C.MUTED),
                         ],
                         spacing=2,
                         tight=True,
@@ -799,7 +799,7 @@ class PlannerPage:
                     txt("To-do", 21, C.INK, ft.FontWeight.W_700),
                     ft.Container(bgcolor=C.PRIMARY_SOFT, border_radius=20,
                                  padding=ft.Padding.symmetric(horizontal=12, vertical=5),
-                                 content=txt(f"Today {done_n}/{len(today_tasks)} done", 12.5, C.PRIMARY,
+                                 content=txt(f"Today {done_n}/{len(today_tasks)} done", 12.5, C.PRIMARY_TEXT,
                                              ft.FontWeight.W_600)),
                 ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 segmented([("today", "Today"), ("upcoming", "Upcoming"), ("done", "Done")], self.tab, self._set_tab),
@@ -807,8 +807,8 @@ class PlannerPage:
                 ft.Container(
                     height=48, border_radius=12, bgcolor=C.PRIMARY_FAINT, border=ft.Border.all(1, C.PRIMARY_BORDER),
                     alignment=ft.Alignment.CENTER, ink=True, on_click=lambda _: self.add_task(self.today, self._next_slot()),
-                    content=ft.Row([ft.Icon(ft.Icons.ADD, size=16, color=C.PRIMARY),
-                                    txt("Add a task", 14.5, C.PRIMARY, ft.FontWeight.W_600)],
+                    content=ft.Row([ft.Icon(ft.Icons.ADD, size=16, color=C.PRIMARY_TEXT),
+                                    txt("Add a task", 14.5, C.PRIMARY_TEXT, ft.FontWeight.W_600)],
                                    spacing=8, alignment=ft.MainAxisAlignment.CENTER),
                 ),
             ], spacing=16, tight=True),
@@ -899,8 +899,8 @@ class PlannerPage:
                 bgcolor=C.PRIMARY_FAINT if is_today else None, alignment=ft.Alignment.CENTER, ink=True,
                 on_click=lambda _, dd=d: (setattr(self, "anchor", dd), self._set_view("day")),
                 content=ft.Column([
-                    txt(DAY_NAMES[d.weekday()], 11.5, C.PRIMARY if is_today else C.MUTED, ft.FontWeight.W_600),
-                    txt(str(d.day), 18, C.PRIMARY if is_today else C.INK, ft.FontWeight.W_700),
+                    txt(DAY_NAMES[d.weekday()], 11.5, C.PRIMARY_TEXT if is_today else C.MUTED, ft.FontWeight.W_600),
+                    txt(str(d.day), 18, C.PRIMARY_TEXT if is_today else C.INK, ft.FontWeight.W_700),
                 ], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     alignment=ft.MainAxisAlignment.CENTER),
             ))
@@ -971,7 +971,7 @@ class PlannerPage:
                     border=ft.Border.all(1.3 if is_t else 1, C.PRIMARY if is_t else C.BORDER),
                     on_click=lambda _, dd=d: (setattr(self, "anchor", dd), self._set_view("day")),
                     content=ft.Column([
-                        txt(str(d.day), 13, C.PRIMARY if is_t else (C.INK if in_m else C.SUBTLE),
+                        txt(str(d.day), 13, C.PRIMARY_TEXT if is_t else (C.INK if in_m else C.SUBTLE),
                             ft.FontWeight.W_700 if is_t else ft.FontWeight.W_500),
                         *pills,
                     ], spacing=3),
@@ -1010,7 +1010,7 @@ class PlannerPage:
                         on_click=self.sync_now,
                         tooltip="Click to sync events & tasks with Google Calendar now",
                         content=ft.Row(
-                            [ft.Icon(ft.Icons.SYNC, size=16, color=C.PRIMARY), txt(label, 13, C.PRIMARY, ft.FontWeight.W_600)],
+                            [ft.Icon(ft.Icons.SYNC, size=16, color=C.PRIMARY_TEXT), txt(label, 13, C.PRIMARY_TEXT, ft.FontWeight.W_600)],
                             spacing=6,
                             tight=True,
                         ),

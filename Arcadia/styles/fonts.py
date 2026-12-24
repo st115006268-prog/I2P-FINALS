@@ -21,10 +21,15 @@ FONT_CHOICES: dict[str, str | None] = {
 
 DEFAULT_FONT = "Inter"
 
+# Headline face for page titles (bundled in assets/fonts, works offline).
+DISPLAY_FONT = "Bitter"
+
 
 def font_map() -> dict[str, str]:
     """Mapping passed to ``page.fonts`` (fonts load once, on first use)."""
-    return {name: url for name, url in FONT_CHOICES.items() if url}
+    fonts = {name: url for name, url in FONT_CHOICES.items() if url}
+    fonts[DISPLAY_FONT] = "fonts/Bitter.ttf"
+    return fonts
 
 
 def resolve(name: str | None) -> str | None:

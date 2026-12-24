@@ -77,8 +77,8 @@ class AppContext:
         set_mode("dark" if theme == "dark" else "light")
         family = resolve_font(font)
         page.fonts = font_map()
-        page.theme = ft.Theme(font_family=family, color_scheme_seed="#13766B")
-        page.dark_theme = ft.Theme(font_family=family, color_scheme_seed="#2BA392")
+        page.theme = ft.Theme(font_family=family, color_scheme_seed="#22386B")
+        page.dark_theme = ft.Theme(font_family=family, color_scheme_seed="#5B82D0")
         page.theme_mode = ft.ThemeMode.DARK if theme == "dark" else ft.ThemeMode.LIGHT
         page.bgcolor = C.BG
 
@@ -123,7 +123,7 @@ class AppContext:
             action_row = ft.Row(
                 [
                     ft.Container(
-                        content=ft.Text(label, size=13, weight=ft.FontWeight.W_600, color=C.PRIMARY),
+                        content=ft.Text(label, size=13, weight=ft.FontWeight.W_600, color=C.PRIMARY_TEXT),
                         padding=ft.Padding.symmetric(horizontal=12, vertical=6),
                         border_radius=8,
                         bgcolor=C.PRIMARY_SOFT,

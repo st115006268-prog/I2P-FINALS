@@ -3,33 +3,28 @@ from __future__ import annotations
 
 import flet as ft
 
-from styles import C, NAVY_1, NAVY_2, NAVY_3, WHITE, arcadia_logo
+from styles import C, DISPLAY_FONT, NAVY_1, WHITE, arcadia_logo, card_fan
 from pages.app import APP
 from pages.backend import client
 from pages.components import primary_button, text_field, txt
 
 FEATURES = [
-    ("01", "AI study assistant", "Ask questions and turn answers into flashcards."),
-    ("02", "AI flashcards & quizzes", "Generate decks from any topic or your notes."),
-    ("03", "Study planner & timer", "Plan sessions, get reminders, stay focused."),
+    (ft.Icons.AUTO_AWESOME_OUTLINED, "AI study assistant", "Ask questions and turn answers into flashcards."),
+    (ft.Icons.LAYERS_OUTLINED, "AI flashcards & quizzes", "Generate decks from any topic or your notes."),
+    (ft.Icons.CALENDAR_MONTH_OUTLINED, "Study planner & timer", "Plan sessions, get reminders, stay focused."),
 ]
 
 
-def _feature_row(num: str, title: str, desc: str) -> ft.Row:
+def _feature_row(icon, title: str, desc: str) -> ft.Row:
     return ft.Row(
         [
             ft.Container(width=38, height=38, border_radius=9, alignment=ft.Alignment.CENTER,
                          border=ft.Border.all(1, ft.Colors.with_opacity(0.18, WHITE)),
-                         content=txt(num, 12, "#E8EDF5", ft.FontWeight.W_600)),
-            ft.Column([txt(title, 14, WHITE, ft.FontWeight.W_600), txt(desc, 13, "#C3CBDB")], spacing=2),
+                         content=ft.Icon(icon, size=19, color="#E8EDF8")),
+            ft.Column([txt(title, 14, WHITE, ft.FontWeight.W_600), txt(desc, 13, "#B4C1DD")], spacing=2, expand=True),
         ],
         spacing=14,
     )
-
-
-def _ring(size: float, offset: float) -> ft.Container:
-    return ft.Container(width=size, height=size, right=-300 + offset, bottom=-330 + offset,
-                        shape=ft.BoxShape.CIRCLE, border=ft.Border.all(1, ft.Colors.with_opacity(0.07, WHITE)))
 
 
 def brand_panel() -> ft.Container:
@@ -40,40 +35,40 @@ def brand_panel() -> ft.Container:
                 border_radius=999,
                 border=ft.Border.all(1, ft.Colors.with_opacity(0.16, WHITE)),
                 bgcolor=ft.Colors.with_opacity(0.08, WHITE),
-                content=txt("YOUR STUDY SPACE", 11.5, "#E4F2EF", ft.FontWeight.W_600,
+                content=txt("YOUR STUDY SPACE", 11.5, "#E8EDF8", ft.FontWeight.W_600,
                             style=ft.TextStyle(letter_spacing=1.2)),
             ),
             ft.Container(height=22),
-            ft.Container(width=580, content=txt("Make every study session count.", 46, WHITE, ft.FontWeight.W_700,
-                                                style=ft.TextStyle(letter_spacing=-1.5, height=1.15))),
+            ft.Container(width=580, content=txt("Make every study session count.", 46, WHITE, ft.FontWeight.W_700, font_family=DISPLAY_FONT,
+                                                style=ft.TextStyle(letter_spacing=-1.0, height=1.15))),
             ft.Container(height=18),
             ft.Container(width=520, content=txt(
                 "Plan focused work, review with AI-made flashcards, and get help whenever a difficult "
-                "topic slows you down.", 16, "#C9D2E3", style=ft.TextStyle(height=1.6))),
+                "topic slows you down.", 16, "#C9D4EA", style=ft.TextStyle(height=1.6))),
             ft.Container(height=34),
-            ft.Column([_feature_row(*f) for f in FEATURES], spacing=18),
+            ft.Row([ft.Column([_feature_row(*f) for f in FEATURES], spacing=18, expand=True),
+                    *([card_fan(180)] if (APP.page.width or 1480) >= 1300 else [])],
+                   spacing=16, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ],
         spacing=0,
     )
     return ft.Container(
         expand=55,
-        gradient=ft.LinearGradient(begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT,
-                                   colors=[NAVY_1, NAVY_2, NAVY_3]),
+        bgcolor=NAVY_1,
+        border=ft.Border.only(left=ft.BorderSide(14, C.SPINE)),
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
         content=ft.Stack(
             [
-                _ring(760, 0),
-                _ring(560, 100),
                 ft.Container(
                     left=0, right=0, top=0, bottom=0,
                     padding=ft.Padding.only(left=64, right=56, top=48, bottom=44),
                     content=ft.Column(
                         [
-                            ft.Row([arcadia_logo(44), txt("Arcadia", 26, WHITE, ft.FontWeight.W_700)], spacing=14),
+                            ft.Row([arcadia_logo(44), txt("Arcadia", 27, WHITE, ft.FontWeight.W_700, font_family=DISPLAY_FONT)], spacing=14),
                             ft.Container(expand=1),
                             hero,
                             ft.Container(expand=1),
-                            txt("“Small, focused sessions become meaningful progress.”", 13, "#8F9BB3"),
+                            txt("“Small, focused sessions become meaningful progress.”", 13, "#A9B7D6"),
                         ],
                         spacing=0,
                     ),
@@ -93,7 +88,7 @@ def auth_panel() -> ft.Container:
     confirm_field = text_field("Confirm password", password=True, can_reveal_password=True, visible=False)
     error_text = txt("", 13, C.DANGER, visible=False)
 
-    title = txt("Welcome back", 24, C.INK, ft.FontWeight.W_700)
+    title = txt("Welcome back", 28, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT)
     subtitle = txt("Log in to access your chats, flashcards and planner.", 13.5, C.MUTED)
     submit_label = {"v": None}
     switch_prompt = txt("Don't have an account?", 13, C.MUTED)

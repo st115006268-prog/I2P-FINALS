@@ -5,7 +5,7 @@ from typing import Callable, Optional
 
 import flet as ft
 
-from styles import C, arcadia_logo, WHITE
+from styles import C, DISPLAY_FONT, arcadia_logo, WHITE
 from pages.app import APP
 from pages.backend import client, state
 from pages.components import avatar, hover_bg, txt
@@ -37,26 +37,26 @@ def build_sidebar(
     def nav_item(key: str, label: str, icon, route: str, badge: Optional[str] = None) -> ft.Container:
         sel = active == key
         row: list[ft.Control] = [
-            ft.Icon(icon, size=21, color=C.PRIMARY if sel else C.MUTED),
-            txt(label, 15.5, C.PRIMARY if sel else C.INK, ft.FontWeight.W_600 if sel else ft.FontWeight.W_500,
+            ft.Icon(icon, size=21, color=C.SIDE_ACTIVE_TEXT if sel else C.SIDE_MUTED),
+            txt(label, 15, C.SIDE_ACTIVE_TEXT if sel else C.SIDE_TEXT, ft.FontWeight.W_600 if sel else ft.FontWeight.W_500,
                 no_wrap=True),
         ]
         if badge:
             row.append(ft.Container(
-                content=txt(badge, 10, C.MUTED, ft.FontWeight.W_500, no_wrap=True),
-                bgcolor=C.CHIP, border_radius=999,
-                padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+                content=txt(badge, 9.5, C.SIDE_ACTIVE_TEXT if sel else C.SIDE_MUTED, ft.FontWeight.W_500, no_wrap=True),
+                border=ft.Border.all(1, C.PRIMARY_BORDER if sel else C.SIDE_BORDER), border_radius=999,
+                padding=ft.Padding.symmetric(horizontal=6, vertical=1),
             ))
-        normal = C.PRIMARY_SOFT if sel else None
+        normal = C.SIDE_ACTIVE if sel else None
         return ft.Container(
             height=48,
             border_radius=12,
             bgcolor=normal,
-            padding=ft.Padding.symmetric(horizontal=14),
+            padding=ft.Padding.symmetric(horizontal=11),
             ink=True,
-            on_hover=None if sel else hover_bg(normal, C.SURFACE_HOVER),
+            on_hover=None if sel else hover_bg(normal, C.SIDE_HOVER),
             on_click=lambda _: APP.go(route),
-            content=ft.Row(row, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            content=ft.Row(row, spacing=9, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         )
 
     def new_chat(e=None):
@@ -88,12 +88,12 @@ def build_sidebar(
                     border_radius=10,
                     padding=ft.Padding.only(left=14, right=10),
                     ink=True,
-                    on_hover=hover_bg(None, C.SURFACE_HOVER),
+                    on_hover=hover_bg(None, C.SIDE_HOVER),
                     on_click=open_chat,
                     content=ft.Row(
                         [
-                            ft.Icon(ft.Icons.CHAT_BUBBLE_OUTLINE, size=17, color=C.SUBTLE),
-                            txt(c["title"], 14, C.MUTED, expand=True, max_lines=1,
+                            ft.Icon(ft.Icons.CHAT_BUBBLE_OUTLINE, size=17, color=C.SIDE_MUTED),
+                            txt(c["title"], 14, C.SIDE_TEXT, expand=True, max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS),
                         ],
                         spacing=10,
@@ -105,21 +105,21 @@ def build_sidebar(
         chat_list_control = chats_col
 
     initials_text = state.USER.get("initials", "ST")
-    name_ctrl = txt(state.USER.get("name", "Student"), 14.5, C.INK, ft.FontWeight.W_600, max_lines=1,
+    name_ctrl = txt(state.USER.get("name", "Student"), 14.5, C.SIDE_TEXT, ft.FontWeight.W_600, max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS)
-    email_ctrl = txt(state.USER.get("email", ""), 11.5, C.MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    email_ctrl = txt(state.USER.get("email", ""), 11.5, C.SIDE_MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
     def _gcal_status() -> tuple[str, str, str]:
         g = state.GOOGLE
         if g.get("calendar_connected"):
-            return ft.Icons.EVENT_AVAILABLE, C.PRIMARY, "Google Calendar synced"
+            return ft.Icons.EVENT_AVAILABLE, C.SIDE_TEXT, "Google Calendar synced"
         if g.get("google_email"):
-            return ft.Icons.ACCOUNT_CIRCLE_OUTLINED, C.PRIMARY, "Google account linked · Connect Calendar"
-        return ft.Icons.EVENT_NOTE_OUTLINED, C.SUBTLE, "Connect Google Calendar"
+            return ft.Icons.ACCOUNT_CIRCLE_OUTLINED, C.SIDE_TEXT, "Google account linked · Connect Calendar"
+        return ft.Icons.EVENT_NOTE_OUTLINED, C.SIDE_MUTED, "Connect Google Calendar"
 
     ic0, col0, lbl0 = _gcal_status()
     sync_icon = ft.Icon(ic0, size=15, color=col0)
-    sync_txt = txt(lbl0, 12, C.MUTED, expand=True)
+    sync_txt = txt(lbl0, 12, C.SIDE_MUTED, expand=True)
 
     def update_user_card():
         name_ctrl.value = state.USER.get("name", "Student")
@@ -142,8 +142,8 @@ def build_sidebar(
     user_card = ft.Container(
         height=68,
         border_radius=12,
-        bgcolor=C.PRIMARY_FAINT if is_profile else C.SURFACE,
-        border=ft.Border.all(1, C.PRIMARY_BORDER if is_profile else C.BORDER),
+        bgcolor=C.SIDE_HOVER if is_profile else None,
+        border=ft.Border.all(1, C.SIDE_MUTED if is_profile else C.SIDE_BORDER),
         padding=ft.Padding.symmetric(horizontal=12),
         ink=True,
         on_click=lambda _: APP.go("/profile"),
@@ -151,7 +151,7 @@ def build_sidebar(
             [
                 avatar(initials_text, 40, state.USER.get("picture", "")),
                 ft.Column([name_ctrl, email_ctrl], spacing=1, expand=True, alignment=ft.MainAxisAlignment.CENTER),
-                ft.Icon(ft.Icons.SETTINGS_OUTLINED, size=18, color=C.SUBTLE, tooltip="Profile & settings"),
+                ft.Icon(ft.Icons.SETTINGS_OUTLINED, size=18, color=C.SIDE_MUTED, tooltip="Profile & settings"),
             ],
             spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -167,7 +167,7 @@ def build_sidebar(
         padding=ft.Padding.symmetric(horizontal=14, vertical=8),
         border_radius=10,
         ink=True,
-        on_hover=hover_bg(None, C.SURFACE_HOVER),
+        on_hover=hover_bg(None, C.SIDE_HOVER),
         on_click=open_gcal,
         tooltip="Click to connect or manage Google Account & Calendar sync",
         content=ft.Row([sync_icon, sync_txt], spacing=8),
@@ -175,23 +175,23 @@ def build_sidebar(
 
     return ft.Container(
         width=SIDEBAR_W,
-        bgcolor=C.SURFACE,
-        border=ft.Border.only(right=ft.BorderSide(1, C.BORDER)),
+        bgcolor=C.SIDE_BG,
+        border=ft.Border.only(left=ft.BorderSide(8, C.SPINE)),
         padding=ft.Padding.only(left=18, top=28, right=18, bottom=16),
         content=ft.Column(
             [
                 ft.Container(
                     padding=ft.Padding.only(left=8),
-                    content=ft.Row([arcadia_logo(42), txt("Arcadia", 24, C.INK, ft.FontWeight.W_700)], spacing=12),
+                    content=ft.Row([arcadia_logo(42), txt("Arcadia", 25, WHITE, ft.FontWeight.W_700, font_family=DISPLAY_FONT)], spacing=12),
                 ),
                 ft.Container(height=24),
                 ft.Container(
                     height=48,
                     border_radius=12,
-                    bgcolor=C.PRIMARY,
+                    bgcolor=C.SPINE,
                     alignment=ft.Alignment.CENTER,
                     ink=True,
-                    on_hover=hover_bg(C.PRIMARY, C.PRIMARY_HOVER),
+                    on_hover=hover_bg(C.SPINE, C.SPINE_HOVER),
                     on_click=new_chat,
                     content=ft.Row([ft.Icon(ft.Icons.ADD, color=WHITE, size=20),
                                     txt("New study chat", 15, WHITE, ft.FontWeight.W_600)],
@@ -207,7 +207,7 @@ def build_sidebar(
                 sync_note,
                 ft.Container(height=22),
                 ft.Container(padding=ft.Padding.only(left=10, bottom=6),
-                             content=txt("RECENT CHATS", 12, C.MUTED, ft.FontWeight.W_600)),
+                             content=txt("RECENT CHATS", 12, C.SIDE_MUTED, ft.FontWeight.W_600)),
                 ft.Container(content=chat_list_control, expand=True),
                 ft.Container(height=10),
                 user_card,

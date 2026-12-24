@@ -22,7 +22,7 @@ def _stat(value: str, label: str, icon) -> ft.Container:
         border=ft.Border.all(1, C.BORDER),
         content=ft.Column(
             [
-                ft.Row([ft.Icon(icon, size=16, color=C.PRIMARY), txt(label, 12, C.MUTED)], spacing=6),
+                ft.Row([ft.Icon(icon, size=16, color=C.PRIMARY_TEXT), txt(label, 12, C.MUTED)], spacing=6),
                 txt(value, 20, C.INK, ft.FontWeight.W_700),
             ],
             spacing=6,
@@ -52,7 +52,7 @@ def build_summary_body(data: dict, intro: str = "") -> ft.Column:
                         bgcolor=C.PRIMARY if hit else (C.PRIMARY_DISABLED if d["minutes"] else C.BORDER),
                         tooltip=f"{d['minutes']} min · {d['sessions']} session(s)",
                     ),
-                    txt(d["label"], 12, C.PRIMARY if is_today else C.MUTED,
+                    txt(d["label"], 12, C.PRIMARY_TEXT if is_today else C.MUTED,
                         ft.FontWeight.W_700 if is_today else ft.FontWeight.W_500),
                 ],
                 spacing=6,
@@ -100,7 +100,7 @@ def build_summary_body(data: dict, intro: str = "") -> ft.Column:
     end = date.fromisoformat(data["week_end"])
     controls: list[ft.Control] = []
     if intro:
-        controls.append(txt(intro, 14, C.PRIMARY, ft.FontWeight.W_600))
+        controls.append(txt(intro, 14, C.PRIMARY_TEXT, ft.FontWeight.W_600))
     controls += [
         txt(f"{start.strftime('%b %d')} – {end.strftime('%b %d, %Y')}", 13, C.MUTED),
         ft.Row(

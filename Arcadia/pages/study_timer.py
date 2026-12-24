@@ -27,7 +27,7 @@ class TimerPage:
     def __init__(self, page: ft.Page):
         self.page = page
         ENGINE.load_settings(state.SETTINGS)
-        self.phase_pill = txt("", 13, C.PRIMARY, ft.FontWeight.W_700)
+        self.phase_pill = txt("", 13, C.PRIMARY_TEXT, ft.FontWeight.W_700)
         self.pill_box = ft.Container(border_radius=999, padding=ft.Padding.symmetric(horizontal=16, vertical=6),
                                      content=self.phase_pill)
         self.clock = txt("", 68, C.INK, ft.FontWeight.W_700)
@@ -115,7 +115,7 @@ class TimerPage:
                 bgcolor=C.PRIMARY_SOFT if sel else C.SURFACE,
                 border=ft.Border.all(1.5 if sel else 1, C.PRIMARY if sel else C.INPUT_BORDER),
                 on_click=lambda _, mm=m: self._set_focus(mm),
-                content=txt(f"{m} min", 14, C.PRIMARY if sel else C.TEXT,
+                content=txt(f"{m} min", 14, C.PRIMARY_TEXT if sel else C.TEXT,
                             ft.FontWeight.W_600 if sel else ft.FontWeight.W_500),
             ))
         self.preset_row.controls = items
@@ -229,7 +229,7 @@ class TimerPage:
                                                                                        e.control.value))),
             setting_row("Sound when a session ends", f"Current sound: {SOUNDS.get(s.get('sound_name'), 'Chime')}",
                         ft.Row([
-                            ft.Container(content=ft.Icon(ft.Icons.VOLUME_UP, size=18, color=C.PRIMARY), padding=6,
+                            ft.Container(content=ft.Icon(ft.Icons.VOLUME_UP, size=18, color=C.PRIMARY_TEXT), padding=6,
                                          border_radius=8, ink=True, tooltip="Test sound",
                                          on_click=lambda _: self.page.run_task(APP.play_sound,
                                                                                s.get("sound_name", "chime"))),

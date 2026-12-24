@@ -8,7 +8,7 @@ import random
 
 import flet as ft
 
-from styles import C
+from styles import C, DISPLAY_FONT, suit
 from pages.app import APP
 from pages.backend import client, state
 from pages.components import (
@@ -163,40 +163,45 @@ class StudyView:
         n = len(self.cards)
         face = ft.Container(
             key=f"{self.idx}-{self.revealed}",
-            bgcolor=C.PRIMARY_FAINT if self.revealed else C.SURFACE,
-            border=ft.Border.all(1, C.PRIMARY_BORDER if self.revealed else C.BORDER),
+            bgcolor=C.SURFACE,
+            border=ft.Border.all(1, C.BORDER),
             border_radius=18,
-            padding=40,
+            padding=14,
             height=360,
             ink=True,
             on_click=self.flip,
-            content=ft.Column(
+            content=ft.Container(expand=True, border_radius=10, padding=ft.Padding.symmetric(horizontal=26, vertical=20),
+                                 border=ft.Border.all(1.5, C.BREAK if self.revealed else C.PRIMARY),
+                                 content=ft.Column(
                 [
                     ft.Row([
-                        ft.Container(content=txt("ANSWER" if self.revealed else "QUESTION", 12, C.PRIMARY,
+                        suit("heart" if self.revealed else "spade", 22),
+                        ft.Container(content=txt("ANSWER" if self.revealed else "QUESTION", 12, C.PRIMARY_TEXT,
                                                  ft.FontWeight.W_700),
                                      bgcolor=C.PRIMARY_SOFT, border_radius=16,
                                      padding=ft.Padding.symmetric(horizontal=12, vertical=6)),
-                        txt(self.deck.get("subject", ""), 13, C.MUTED),
-                    ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                        txt(self.deck.get("subject", ""), 13, C.MUTED, expand=True, text_align=ft.TextAlign.RIGHT),
+                    ], spacing=12),
                     ft.Container(expand=True),
-                    txt(c["answer"] if self.revealed else c["question"], 28, C.INK, ft.FontWeight.W_700,
+                    txt(c["answer"] if self.revealed else c["question"], 28, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT,
                         text_align=ft.TextAlign.CENTER, selectable=True),
                     txt(f"Q: {c['question']}" if self.revealed else "Recall the answer, then click the card or press Space.",
                         14, C.MUTED, text_align=ft.TextAlign.CENTER),
                     ft.Container(expand=True),
+                    ft.Row([suit("heart" if self.revealed else "spade", 22, flipped=True)],
+                           alignment=ft.MainAxisAlignment.END),
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            )),
         )
         flip_anim = ft.AnimatedSwitcher(content=face, transition=ft.AnimatedSwitcherTransition.SCALE, duration=220,
                                         reverse_duration=120)
         return ft.Column(
             [
                 ft.Row([txt(f"Card {self.idx + 1} of {n}", 14, C.MUTED),
-                        txt(f"{int((self.idx + 1) / n * 100)}%", 14, C.PRIMARY, ft.FontWeight.W_600)],
+                        txt(f"{int((self.idx + 1) / n * 100)}%", 14, C.PRIMARY_TEXT, ft.FontWeight.W_600)],
                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                ft.ProgressBar(value=(self.idx + 1) / n, color=C.PRIMARY, bgcolor=C.BORDER, bar_height=6,
+                ft.ProgressBar(value=(self.idx + 1) / n, color=C.PRIMARY_TEXT, bgcolor=C.BORDER, bar_height=6,
                                border_radius=3),
                 ft.Container(height=10),
                 flip_anim,
@@ -277,7 +282,7 @@ class StudyView:
                 content=ft.Row([
                     ft.Container(width=30, height=30, border_radius=8, bgcolor=C.PRIMARY_SOFT,
                                  alignment=ft.Alignment.CENTER,
-                                 content=txt("ABCD"[k], 14, C.PRIMARY, ft.FontWeight.W_700)),
+                                 content=txt("ABCD"[k], 14, C.PRIMARY_TEXT, ft.FontWeight.W_700)),
                     txt(opt, 15, color, ft.FontWeight.W_500, expand=True),
                 ], spacing=14),
             ))
@@ -294,14 +299,14 @@ class StudyView:
         return ft.Column(
             [
                 ft.Row([txt(f"Question {i + 1} of {n}", 14, C.MUTED),
-                        txt(f"Score {score} / {len(self.quiz_answers)}", 14, C.PRIMARY, ft.FontWeight.W_700)],
+                        txt(f"Score {score} / {len(self.quiz_answers)}", 14, C.PRIMARY_TEXT, ft.FontWeight.W_700)],
                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                ft.ProgressBar(value=len(self.quiz_answers) / n, color=C.PRIMARY, bgcolor=C.BORDER, bar_height=6,
+                ft.ProgressBar(value=len(self.quiz_answers) / n, color=C.PRIMARY_TEXT, bgcolor=C.BORDER, bar_height=6,
                                border_radius=3),
                 ft.Container(
                     bgcolor=C.SURFACE, border=ft.Border.all(1, C.BORDER), border_radius=16, padding=30,
                     content=ft.Column([
-                        ft.Row([ft.Container(content=txt("MULTIPLE CHOICE", 12, C.PRIMARY, ft.FontWeight.W_700),
+                        ft.Row([ft.Container(content=txt("MULTIPLE CHOICE", 12, C.PRIMARY_TEXT, ft.FontWeight.W_700),
                                              bgcolor=C.PRIMARY_SOFT, border_radius=16,
                                              padding=ft.Padding.symmetric(horizontal=12, vertical=6)),
                                 ghost_button("Restart quiz", restart, icon=ft.Icons.RESTART_ALT, height=34)],
@@ -337,7 +342,7 @@ class StudyView:
                     ], spacing=6),
                 ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 ft.Container(height=6),
-                txt(self.deck["title"], 22, C.INK, ft.FontWeight.W_700),
+                txt(self.deck["title"], 24, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT),
                 txt(f"{self.deck.get('subject', '')} · {len(self.cards)} cards", 14, C.MUTED),
                 ft.Container(height=10),
                 self.flashcard_section() if self.mode == "flashcards" else self.quiz_section(),

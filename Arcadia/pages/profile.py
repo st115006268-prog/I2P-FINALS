@@ -9,7 +9,7 @@ import os
 
 import flet as ft
 
-from styles import C, FONT_CHOICES, WHITE
+from styles import C, DISPLAY_FONT, FONT_CHOICES, WHITE
 from pages.app import APP, SOUNDS
 from pages.backend import client, state
 from pages.components import (
@@ -93,23 +93,22 @@ class ProfilePage:
         badge = ft.Container(
             bgcolor=C.SURFACE, border=ft.Border.all(1, C.BORDER), border_radius=20,
             padding=ft.Padding.symmetric(horizontal=10, vertical=4),
-            content=ft.Row([ft.Icon(ft.Icons.VERIFIED, size=14, color=C.PRIMARY),
+            content=ft.Row([ft.Icon(ft.Icons.VERIFIED, size=14, color=C.PRIMARY_TEXT),
                             txt("Arcadia account", 11.5, C.MUTED)],
                            spacing=4, tight=True),
         )
         return ft.Container(
             padding=32,
             border_radius=20,
-            border=ft.Border.all(1, C.PRIMARY_BORDER),
-            gradient=ft.LinearGradient(begin=ft.Alignment.CENTER_LEFT, end=ft.Alignment.CENTER_RIGHT,
-                                       colors=[C.PRIMARY_SOFT, C.SURFACE, C.SURFACE], stops=[0.0, 0.55, 1.0]),
+            border=ft.Border.all(1, C.BORDER),
+            bgcolor=C.SURFACE,
             content=ft.Row([
                 avatar(state.USER.get("initials", "ST"), 92, p.get("picture", ""), bg=C.PRIMARY),
                 ft.Container(width=12),
                 ft.Column([
                     ft.Row([txt("STUDENT PROFILE", 12, C.PRIMARY_TEXT, ft.FontWeight.W_700,
                                 style=ft.TextStyle(letter_spacing=1.6)), badge], spacing=10),
-                    txt(p.get("name", ""), 30, C.INK, ft.FontWeight.W_700),
+                    txt(p.get("name", ""), 30, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT),
                     txt(f"{p.get('major', '')} · {p.get('year', '')} · {p.get('school', '')}", 14.5, C.MUTED),
                 ], spacing=6, expand=True),
                 primary_button("Edit profile", self.edit_profile_dialog, icon=ft.Icons.EDIT_OUTLINED, height=46),
@@ -120,7 +119,7 @@ class ProfilePage:
     def stat(self, value: str, title: str, sub: str, icon) -> ft.Container:
         return card(ft.Row([
             ft.Container(width=44, height=44, border_radius=12, bgcolor=C.PRIMARY_SOFT, alignment=ft.Alignment.CENTER,
-                         content=ft.Icon(icon, size=22, color=C.PRIMARY)),
+                         content=ft.Icon(icon, size=22, color=C.PRIMARY_TEXT)),
             ft.Column([txt(value, 22, C.INK, ft.FontWeight.W_700), txt(f"{title} · {sub}", 12, C.MUTED)], spacing=0),
         ], spacing=14), padding=20, expand=True)
 
@@ -187,7 +186,7 @@ class ProfilePage:
     def section(self, icon, title: str, subtitle: str, rows: list[ft.Control]) -> ft.Container:
         return card(ft.Column([
             ft.Row([ft.Container(width=38, height=38, border_radius=10, bgcolor=C.PRIMARY_SOFT,
-                                 alignment=ft.Alignment.CENTER, content=ft.Icon(icon, size=20, color=C.PRIMARY)),
+                                 alignment=ft.Alignment.CENTER, content=ft.Icon(icon, size=20, color=C.PRIMARY_TEXT)),
                     ft.Column([txt(title, 17, C.INK, ft.FontWeight.W_700), txt(subtitle, 12.5, C.MUTED)], spacing=1)],
                    spacing=12),
             ft.Container(height=6),
