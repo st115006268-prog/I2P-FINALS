@@ -20,33 +20,33 @@ from pages.sidebar import build_sidebar
 from pages.timer_engine import ENGINE, MAX_MINUTES
 
 FOCUS_PRESETS = [15, 25, 45, 60, 90]
-DIAL = 300
+DIAL = 236
 
 
 class TimerPage:
     def __init__(self, page: ft.Page):
         self.page = page
         ENGINE.load_settings(state.SETTINGS)
-        self.phase_pill = txt("", 13, C.PRIMARY_TEXT, ft.FontWeight.W_700)
-        self.pill_box = ft.Container(border_radius=999, padding=ft.Padding.symmetric(horizontal=16, vertical=6),
+        self.phase_pill = txt("", 12.5, C.PRIMARY_TEXT, ft.FontWeight.W_700)
+        self.pill_box = ft.Container(border_radius=999, padding=ft.Padding.symmetric(horizontal=14, vertical=5),
                                      content=self.phase_pill)
-        self.clock = txt("", 68, C.INK, ft.FontWeight.W_700)
-        self.sub = txt("", 15, C.MUTED)
+        self.clock = txt("", 58, C.INK, ft.FontWeight.W_700)
+        self.sub = txt("", 14, C.MUTED)
         self.ring = ft.ProgressRing(width=DIAL, height=DIAL, stroke_width=8, value=1, stroke_cap=ft.StrokeCap.ROUND)
-        self.start_icon = ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, color=WHITE, size=26)
-        self.start_label = txt("Start", 17, WHITE, ft.FontWeight.W_600)
+        self.start_icon = ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, color=WHITE, size=24)
+        self.start_label = txt("Start", 16, WHITE, ft.FontWeight.W_600)
         self.start_btn = ft.Container(
-            width=160, height=56, border_radius=14, alignment=ft.Alignment.CENTER, ink=True,
+            width=144, height=48, border_radius=13, alignment=ft.Alignment.CENTER, ink=True,
             on_click=lambda _: ENGINE.toggle(),
             content=ft.Row([self.start_icon, self.start_label], spacing=6, alignment=ft.MainAxisAlignment.CENTER),
         )
         self.dots = ft.Row(spacing=8, alignment=ft.MainAxisAlignment.CENTER)
-        self.hint = txt("", 14, C.MUTED, text_align=ft.TextAlign.CENTER)
+        self.hint = txt("", 13.5, C.MUTED, text_align=ft.TextAlign.CENTER)
         self.phase_tabs = ft.Container()
-        self.preset_row = ft.Row(spacing=10, alignment=ft.MainAxisAlignment.CENTER, wrap=True)
+        self.preset_row = ft.Row(spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.CENTER, wrap=True)
         self.label_field = text_field("What are you studying?", ENGINE.label, "e.g. Linear algebra — chapter 3",
                                       on_change=self._on_label, expand=True)
-        self.custom = text_field("", "", "Minutes", width=110, input_filter=ft.NumbersOnlyInputFilter(),
+        self.custom = text_field("", "", "Minutes", width=104, input_filter=ft.NumbersOnlyInputFilter(),
                                  on_submit=self._apply_custom)
         ENGINE.listen(self.sync)
         ENGINE.listen_tick(self.tick)
@@ -98,7 +98,7 @@ class TimerPage:
                                     f"Long break ({ENGINE.long_break_min} min) after {n} sessions.")
         self.phase_tabs.content = segmented(
             [("focus", "Focus"), ("short_break", "Short break"), ("long_break", "Long break")],
-            ENGINE.phase, lambda p: ENGINE.set_phase(p), item_w=128, height=36,
+            ENGINE.phase, lambda p: ENGINE.set_phase(p), item_w=None, height=34, text_size=13,
         )
         self._render_presets()
         try:
@@ -111,11 +111,11 @@ class TimerPage:
         for m in FOCUS_PRESETS:
             sel = ENGINE.phase == "focus" and ENGINE.total == m * 60
             items.append(ft.Container(
-                width=86, height=44, border_radius=12, alignment=ft.Alignment.CENTER, ink=True,
+                width=76, height=38, border_radius=11, alignment=ft.Alignment.CENTER, ink=True,
                 bgcolor=C.PRIMARY_SOFT if sel else C.SURFACE,
                 border=ft.Border.all(1.5 if sel else 1, C.PRIMARY if sel else C.INPUT_BORDER),
                 on_click=lambda _, mm=m: self._set_focus(mm),
-                content=txt(f"{m} min", 14, C.PRIMARY_TEXT if sel else C.TEXT,
+                content=txt(f"{m} min", 13.5, C.PRIMARY_TEXT if sel else C.TEXT,
                             ft.FontWeight.W_600 if sel else ft.FontWeight.W_500),
             ))
         self.preset_row.controls = items
@@ -161,34 +161,35 @@ class TimerPage:
         ], width=DIAL, height=DIAL)
         return card(
             ft.Column([
-                self.phase_tabs,
-                ft.Container(height=10),
-                dial,
+                ft.Container(content=self.phase_tabs, padding=ft.Padding.symmetric(horizontal=8)),
                 ft.Container(height=6),
+                dial,
+                ft.Container(height=4),
                 self.dots,
-                ft.Container(height=10),
+                ft.Container(height=6),
                 ft.Row([
                     self.start_btn,
-                    secondary_button("Reset", lambda _: ENGINE.reset(), icon=ft.Icons.REFRESH, height=56),
-                    secondary_button("Skip", lambda _: ENGINE.skip(), icon=ft.Icons.SKIP_NEXT, height=56,
+                    secondary_button("Reset", lambda _: ENGINE.reset(), icon=ft.Icons.REFRESH, height=48),
+                    secondary_button("Skip", lambda _: ENGINE.skip(), icon=ft.Icons.SKIP_NEXT, height=48,
                                      tooltip="Go to the next phase"),
-                ], spacing=12, alignment=ft.MainAxisAlignment.CENTER),
-                ft.Container(height=4),
+                ], spacing=10, alignment=ft.MainAxisAlignment.CENTER),
+                ft.Container(height=2),
                 self.hint,
-                ft.Divider(height=28, color=C.BORDER),
-                txt("FOCUS LENGTH", 12.5, C.MUTED, ft.FontWeight.W_600),
+                ft.Divider(height=20, color=C.BORDER),
+                txt("FOCUS LENGTH", 12, C.MUTED, ft.FontWeight.W_600),
                 self.preset_row,
-                ft.Row([txt("Custom:", 14, C.MUTED), self.custom,
-                        primary_button("Set", self._apply_custom, height=40)],
+                ft.Row([txt("Custom:", 13.5, C.MUTED), self.custom,
+                        primary_button("Set", self._apply_custom, height=38)],
                        spacing=10, alignment=ft.MainAxisAlignment.CENTER),
-            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8),
-            padding=ft.Padding.symmetric(horizontal=36, vertical=30),
-            width=600,
+            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=7),
+            padding=ft.Padding.symmetric(horizontal=24, vertical=20),
             radius=20,
+            col={"xs": 12, "xl": 7},
         )
 
     def side_cards(self) -> ft.Column:
         s = state.SETTINGS
+        today = date.today()
         try:
             from pages.reminders import next_task_today
 
@@ -196,37 +197,46 @@ class TimerPage:
         except Exception:
             nxt = None
         try:
-            today_tasks = [t for t in client.api_get_tasks() if t["day"] == date.today() and not t["done"]]
+            today_tasks = [
+                t for t in client.api_get_tasks()
+                if t["day"] <= today <= t.get("end_day", t["day"]) and not t["done"]
+            ]
         except Exception:
             today_tasks = []
 
         task_picker = dropdown("…or pick from today's planner", None,
                                [(t["title"], t["title"]) for t in today_tasks] or [("", "No open tasks today")],
-                               on_select=self._pick_task, width=360)
+                               on_select=self._pick_task, width=None, expand=True)
 
         minute_opts = lambda rng: [(str(m), f"{m} min") for m in rng]
         breaks = card(ft.Column([
-            txt("Focus & break settings", 18, C.INK, ft.FontWeight.W_700),
+            txt("Focus & break settings", 17.5, C.INK, ft.FontWeight.W_700),
             txt("Saved to your profile and used every time.", 12.5, C.MUTED),
-            ft.Container(height=4),
+            ft.Container(height=2),
             ft.Row([
                 dropdown("Focus", str(s.get("focus_min", 25)), minute_opts([10, 15, 20, 25, 30, 40, 45, 50, 60, 90]),
                          on_select=lambda e: (self._save_setting("focus_min", int(e.control.value)),
-                                              ENGINE.set_focus_minutes(int(e.control.value))), width=112),
+                                              ENGINE.set_focus_minutes(int(e.control.value))),
+                         width=None, expand=True),
                 dropdown("Short break", str(s.get("short_break_min", 5)), minute_opts([3, 5, 10, 15]),
-                         on_select=lambda e: self._save_setting("short_break_min", int(e.control.value)), width=122),
+                         on_select=lambda e: self._save_setting("short_break_min", int(e.control.value)),
+                         width=None, expand=True),
                 dropdown("Long break", str(s.get("long_break_min", 15)), minute_opts([10, 15, 20, 25, 30]),
-                         on_select=lambda e: self._save_setting("long_break_min", int(e.control.value)), width=122),
-            ], spacing=10, wrap=True),
-            dropdown("Long break after", str(s.get("sessions_before_long", 4)),
-                     [(str(n), f"{n} focus sessions") for n in (2, 3, 4, 5, 6)],
-                     on_select=lambda e: self._save_setting("sessions_before_long", int(e.control.value)), width=200),
+                         on_select=lambda e: self._save_setting("long_break_min", int(e.control.value)),
+                         width=None, expand=True),
+            ], spacing=8),
+            ft.Row([
+                dropdown("Long break after", str(s.get("sessions_before_long", 4)),
+                         [(str(n), f"{n} focus sessions") for n in (2, 3, 4, 5, 6)],
+                         on_select=lambda e: self._save_setting("sessions_before_long", int(e.control.value)),
+                         width=None, expand=True),
+            ]),
             setting_row("Auto-start breaks", "Start the break as soon as focus ends.",
                         switch(s.get("auto_start_breaks"), lambda e: self._save_setting("auto_start_breaks",
-                                                                                        e.control.value))),
+                                                                                        e.control.value)), py=10),
             setting_row("Auto-start next focus", "Start focusing again after the break.",
                         switch(s.get("auto_start_focus"), lambda e: self._save_setting("auto_start_focus",
-                                                                                       e.control.value))),
+                                                                                       e.control.value)), py=10),
             setting_row("Sound when a session ends", f"Current sound: {SOUNDS.get(s.get('sound_name'), 'Chime')}",
                         ft.Row([
                             ft.Container(content=ft.Icon(ft.Icons.VOLUME_UP, size=18, color=C.PRIMARY_TEXT), padding=6,
@@ -235,25 +245,36 @@ class TimerPage:
                                                                                s.get("sound_name", "chime"))),
                             switch(s.get("sound_enabled", True),
                                    lambda e: self._save_setting("sound_enabled", e.control.value)),
-                        ], spacing=4, tight=True)),
-        ], spacing=10), padding=24)
+                        ], spacing=4, tight=True), py=10),
+        ], spacing=8), padding=20, radius=20)
+
+        if nxt:
+            nxt_when = "all day" if nxt.get("all_day") else (
+                f"at {int(nxt['start']):02d}:{int(round(nxt['start'] % 1 * 60)):02d}"
+            )
+            nxt_text = f"Next on your planner: {nxt['title']} ({nxt_when})"
+        else:
+            nxt_text = "Nothing else planned today."
 
         subject = card(ft.Column([
-            txt("Session label", 18, C.INK, ft.FontWeight.W_700),
-            self.label_field,
-            task_picker,
-            txt(f"Next on your planner: {nxt['title']} at {int(nxt['start']):02d}:{int(round(nxt['start'] % 1 * 60)):02d}"
-                if nxt else "Nothing else planned today.", 12.5, C.MUTED),
-        ], spacing=10), padding=24)
+            txt("Session label", 17.5, C.INK, ft.FontWeight.W_700),
+            ft.Row([self.label_field]),
+            ft.Row([task_picker]),
+            txt(nxt_text, 12.5, C.MUTED, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+        ], spacing=10), padding=20, radius=20)
 
-        return ft.Column([subject, breaks], spacing=20, width=440)
+        return ft.Column([subject, breaks], spacing=16, col={"xs": 12, "xl": 5})
 
     def build(self) -> ft.Control:
         header = page_header("Study timer", "Pomodoro focus sessions with breaks")
         body = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=36, vertical=28),
-            content=ft.Row([self.dial_card(), self.side_cards()], spacing=24,
-                           vertical_alignment=ft.CrossAxisAlignment.START, alignment=ft.MainAxisAlignment.CENTER),
+            padding=ft.Padding.symmetric(horizontal=24, vertical=20),
+            content=ft.ResponsiveRow(
+                [self.dial_card(), self.side_cards()],
+                spacing=20,
+                run_spacing=20,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            ),
         )
         self.sync()
         return ft.Row(

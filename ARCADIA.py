@@ -309,10 +309,10 @@ async def main(page: ft.Page) -> None:
     page.padding = 0
     page.spacing = 0
     try:
-        page.window.width = 1480
-        page.window.height = 940
-        page.window.min_width = 1100
-        page.window.min_height = 680
+        page.window.width = 1400
+        page.window.height = 880
+        page.window.min_width = 900
+        page.window.min_height = 600
         page.window.icon = os.path.join(ASSETS_DIR, "logo.png")
     except Exception:
         pass

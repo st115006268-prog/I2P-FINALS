@@ -185,19 +185,63 @@ def _hours_to_datetime(day: date, hours: float) -> datetime:
     return base.astimezone()  # attach the computer's local UTC offset
 
 
-def event_body(task: Dict[str, Any]) -> Dict[str, Any]:
-    day = date.fromisoformat(str(task["day"])[:10])
-    start = _hours_to_datetime(day, float(task["start"]))
-    end = _hours_to_datetime(day, float(task["end"]))
-    if end <= start:
-        end = start + timedelta(minutes=30)
+def _parse_iso_dt(raw: Any) -> Optional[datetime]:
+    """Parse an RFC 3339 / ISO-8601 datetime string into a local timezone-aware datetime."""
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.astimezone()
+    return dt.astimezone()
+
+
+def _parse_iso_date(raw: Any) -> Optional[date]:
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(str(raw).strip()[:10])
+    except ValueError:
+        return None
+
+
+def event_body(task: Dict[str, Any], for_patch: bool = False) -> Dict[str, Any]:
+    day = _parse_iso_date(task.get("day")) or date.today()
+    end_day = _parse_iso_date(task.get("end_day")) or day
+    if end_day < day:
+        end_day = day
+    all_day = bool(task.get("all_day"))
+
+    if all_day:
+        start_field: Dict[str, Any] = {"date": day.isoformat()}
+        end_field: Dict[str, Any] = {"date": (end_day + timedelta(days=1)).isoformat()}
+        if for_patch:
+            # Google Calendar PATCH requires explicitly nulling the opposite key when switching types.
+            start_field["dateTime"] = None
+            end_field["dateTime"] = None
+    else:
+        start = _hours_to_datetime(day, float(task.get("start", 9.0)))
+        end = _hours_to_datetime(end_day, float(task.get("end", 10.0)))
+        if end <= start:
+            end = start + timedelta(minutes=30)
+        start_field = {"dateTime": start.isoformat()}
+        end_field = {"dateTime": end.isoformat()}
+        if for_patch:
+            start_field["date"] = None
+            end_field["date"] = None
+
     color_ids = {"teal": "2", "purple": "3", "orange": "6", "gray": "8", "blue": "9"}
     title = task["title"] + (" ✓" if task.get("done") else "")
     return {
         "summary": title,
         "description": (task.get("notes") or "") + "\n\nCreated with Arcadia study planner.",
-        "start": {"dateTime": start.isoformat()},
-        "end": {"dateTime": end.isoformat()},
+        "start": start_field,
+        "end": end_field,
         "colorId": color_ids.get(task.get("color", "teal"), "2"),
         "extendedProperties": {"private": {"arcadia_task_id": str(task["id"])}},
     }
@@ -258,16 +302,22 @@ def _check_google_response(r: httpx.Response, api_name: str = "Google Calendar A
 
 
 def insert_event(token: str, task: Dict[str, Any]) -> str:
-    r = httpx.post(f"{CAL_API}/calendars/primary/events", headers=_auth(token), json=event_body(task), timeout=20)
+    r = httpx.post(
+        f"{CAL_API}/calendars/primary/events",
+        headers=_auth(token),
+        json=event_body(task, for_patch=False),
+        timeout=20,
+    )
     _check_google_response(r, "Google Calendar API")
     return r.json()["id"]
 
 
 def update_event(token: str, event_id: str, task: Dict[str, Any], minimal: bool = False) -> Optional[str]:
     """PATCH an event. ``minimal`` (for events imported from Google) only touches title and time."""
-    body = event_body(task)
+    body = event_body(task, for_patch=True)
     if minimal:
-        body = {"summary": task["title"], "start": body["start"], "end": body["end"]}
+        summary = task["title"] + (" ✓" if task.get("done") else "")
+        body = {"summary": summary, "start": body["start"], "end": body["end"]}
     r = httpx.patch(f"{CAL_API}/calendars/primary/events/{event_id}", headers=_auth(token), json=body, timeout=20)
     if r.status_code in (404, 410):
         return None if minimal else insert_event(token, task)
@@ -306,63 +356,113 @@ def list_events(token: str, start_day: date, end_day: date) -> List[Dict[str, An
 
 
 def parse_event_time(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Convert a Google event (timed or all-day) to (day, start_hours, end_hours) in local time."""
+    """Convert a Google Calendar event (timed, multi-day, or all-day) into local planner fields."""
     start_obj = ev.get("start") or {}
     end_obj = ev.get("end") or {}
     start_raw = start_obj.get("dateTime")
     end_raw = end_obj.get("dateTime")
-    if start_raw and end_raw:
-        try:
-            start = datetime.fromisoformat(start_raw.replace("Z", "+00:00")).astimezone()
-            end = datetime.fromisoformat(end_raw.replace("Z", "+00:00")).astimezone()
-        except ValueError:
+
+    if start_raw:
+        start = _parse_iso_dt(start_raw)
+        if start is None:
             return None
-        start_h = start.hour + start.minute / 60
-        if end.date() > start.date():
+        end = _parse_iso_dt(end_raw) if end_raw else None
+        if end is None:
+            end_date_only = _parse_iso_date(end_obj.get("date"))
+            if end_date_only is not None:
+                end = datetime(end_date_only.year, end_date_only.month, end_date_only.day).astimezone()
+            else:
+                end = start + timedelta(hours=1)
+        if end <= start:
+            end = start + timedelta(minutes=30)
+
+        start_day = start.date()
+        start_h = start.hour + start.minute / 60.0 + start.second / 3600.0
+
+        # Exact midnight on a subsequent day belongs to the end (24:00) of the preceding day.
+        if end.date() > start_day and end.hour == 0 and end.minute == 0 and end.second == 0:
+            end_day = end.date() - timedelta(days=1)
             end_h = 24.0
         else:
-            end_h = end.hour + end.minute / 60
+            end_day = end.date()
+            end_h = end.hour + end.minute / 60.0 + end.second / 3600.0
+
+        start_h = round(max(0.0, min(23.75, start_h)), 2)
+        if end_day == start_day:
+            end_h = round(min(24.0, max(end_h, start_h + 0.25)), 2)
+        else:
+            end_h = round(max(0.25, min(24.0, end_h)), 2)
+
         return {
-            "day": start.date(),
-            "start": round(start_h, 2),
-            "end": round(max(end_h, start_h + 0.25), 2),
+            "day": start_day,
+            "end_day": end_day,
+            "start": start_h,
+            "end": end_h,
             "all_day": False,
         }
 
-    # All-day event (or date-only event/task in Google Calendar)
-    date_raw = start_obj.get("date")
-    if date_raw:
-        try:
-            day = date.fromisoformat(str(date_raw)[:10])
-        except ValueError:
-            return None
-        return {"day": day, "start": 9.0, "end": 10.0, "all_day": True}
+    # All-day event (single-day or multi-day period in Google Calendar; end.date is exclusive)
+    start_day = _parse_iso_date(start_obj.get("date"))
+    if start_day is not None:
+        end_exclusive = _parse_iso_date(end_obj.get("date"))
+        if end_exclusive is None and end_raw:
+            end_dt = _parse_iso_dt(end_raw)
+            if end_dt is not None:
+                end_exclusive = end_dt.date() + timedelta(days=1)
+        if end_exclusive is not None and end_exclusive > start_day:
+            end_day = end_exclusive - timedelta(days=1)
+        else:
+            end_day = start_day
+        return {
+            "day": start_day,
+            "end_day": end_day,
+            "start": 0.0,
+            "end": 24.0,
+            "all_day": True,
+        }
     return None
 
 
 # ---------------------------------------------------------------- google tasks
-def list_google_tasks(token: str, start_day: date, end_day: date) -> List[Dict[str, Any]]:
-    """Fetch Google Tasks across the user's task lists.
-
-    If the Google Tasks API or scope is not enabled on the user's Google Cloud project,
-    this returns an empty list rather than failing the calendar sync.
-    """
+def list_google_tasks_with_status(
+    token: str, start_day: date, end_day: date
+) -> tuple[List[Dict[str, Any]], bool, Optional[str]]:
+    """Fetch Google Tasks across all task lists, returning (tasks, ok, error_message)."""
+    lists: List[Dict[str, Any]] = []
+    list_page_token = None
     try:
-        r = httpx.get(f"{TASKS_API}/users/@me/lists", headers=_auth(token), params={"maxResults": "20"}, timeout=15)
-        if r.status_code != 200:
-            return []
-        lists = r.json().get("items") or []
-    except Exception:
-        return []
+        while True:
+            params: Dict[str, Any] = {"maxResults": "100"}
+            if list_page_token:
+                params["pageToken"] = list_page_token
+            r = httpx.get(f"{TASKS_API}/users/@me/lists", headers=_auth(token), params=params, timeout=15)
+            if r.status_code >= 400:
+                try:
+                    _check_google_response(r, "Google Tasks API")
+                except OAuthError as exc:
+                    return [], False, str(exc)
+                return [], False, f"Google Tasks API error ({r.status_code})"
+            data = r.json() or {}
+            lists.extend(data.get("items") or [])
+            list_page_token = data.get("nextPageToken")
+            if not list_page_token:
+                break
+    except Exception as exc:
+        return [], False, f"Google Tasks sync error: {exc}"
+
+    if not lists:
+        lists = [{"id": "@default"}]
 
     out: List[Dict[str, Any]] = []
+    first_err: Optional[str] = None
     for tlist in lists:
         list_id = tlist.get("id")
         if not list_id:
             continue
+        encoded_list = urllib.parse.quote(str(list_id), safe="")
         page_token = None
         while True:
-            params: Dict[str, Any] = {
+            params = {
                 "maxResults": "100",
                 "showCompleted": "true",
                 "showHidden": "true",
@@ -370,22 +470,35 @@ def list_google_tasks(token: str, start_day: date, end_day: date) -> List[Dict[s
             if page_token:
                 params["pageToken"] = page_token
             try:
-                tr = httpx.get(f"{TASKS_API}/lists/{list_id}/tasks", headers=_auth(token), params=params, timeout=20)
-                if tr.status_code != 200:
+                tr = httpx.get(f"{TASKS_API}/lists/{encoded_list}/tasks", headers=_auth(token), params=params, timeout=20)
+                if tr.status_code >= 400:
+                    if first_err is None:
+                        try:
+                            _check_google_response(tr, "Google Tasks API")
+                        except OAuthError as exc:
+                            first_err = str(exc)
                     break
-                data = tr.json()
-            except Exception:
+                data = tr.json() or {}
+            except Exception as exc:
+                if first_err is None:
+                    first_err = f"Google Tasks sync error: {exc}"
                 break
             for item in data.get("items") or []:
                 if item.get("deleted") or not (item.get("title") or "").strip():
                     continue
-                parsed = parse_google_task(item, list_id, start_day, end_day)
+                parsed = parse_google_task(item, str(list_id), start_day, end_day)
                 if parsed is not None:
                     out.append(parsed)
             page_token = data.get("nextPageToken")
             if not page_token:
                 break
-    return out
+    return out, (first_err is None), first_err
+
+
+def list_google_tasks(token: str, start_day: date, end_day: date) -> List[Dict[str, Any]]:
+    """Fetch Google Tasks across the user's task lists."""
+    tasks, _, _ = list_google_tasks_with_status(token, start_day, end_day)
+    return tasks
 
 
 def parse_google_task(item: Dict[str, Any], list_id: str, start_day: date, end_day: date) -> Optional[Dict[str, Any]]:
@@ -394,26 +507,39 @@ def parse_google_task(item: Dict[str, Any], list_id: str, start_day: date, end_d
     title = (item.get("title") or "").strip()
     if not task_id or not title:
         return None
-    due_raw = item.get("due") or item.get("updated")
+    due_raw = item.get("due")
+    done = item.get("status") == "completed"
     day = date.today()
-    start_h, end_h = 9.0, 10.0
+    start_h, end_h = 0.0, 24.0
+    all_day = True
+
     if due_raw:
-        try:
-            dt = datetime.fromisoformat(str(due_raw).replace("Z", "+00:00"))
-            # Google Tasks due dates are often midnight UTC (date-only); keep the calendar date intact.
-            if "T00:00:00" in str(due_raw):
-                day = date.fromisoformat(str(due_raw)[:10])
-            else:
-                local_dt = dt.astimezone()
+        due_str = str(due_raw).strip()
+        # Google Tasks due dates are typically midnight UTC (date-only); treat them as all-day tasks.
+        if "T00:00:00" in due_str or "T" not in due_str:
+            day = _parse_iso_date(due_str) or date.today()
+            all_day = True
+            start_h, end_h = 0.0, 24.0
+        else:
+            local_dt = _parse_iso_dt(due_str)
+            if local_dt is not None:
                 day = local_dt.date()
                 if local_dt.hour or local_dt.minute:
-                    start_h = round(local_dt.hour + local_dt.minute / 60, 2)
-                    end_h = round(min(24.0, start_h + 1.0), 2)
-        except ValueError:
-            try:
-                day = date.fromisoformat(str(due_raw)[:10])
-            except ValueError:
-                day = date.today()
+                    start_h = round(max(0.0, min(23.75, local_dt.hour + local_dt.minute / 60.0)), 2)
+                    end_h = round(min(24.0, max(start_h + 0.25, start_h + 1.0)), 2)
+                    all_day = False
+            else:
+                day = _parse_iso_date(due_str) or date.today()
+    else:
+        # Undated task: keep active tasks visible on today; completed undated tasks use updated date.
+        if not done:
+            day = date.today()
+        else:
+            upd = _parse_iso_dt(item.get("updated"))
+            day = upd.date() if upd is not None else (_parse_iso_date(item.get("updated")) or date.today())
+        all_day = True
+        start_h, end_h = 0.0, 24.0
+
     if not (start_day <= day < end_day):
         return None
     return {
@@ -421,9 +547,11 @@ def parse_google_task(item: Dict[str, Any], list_id: str, start_day: date, end_d
         "title": title,
         "notes": item.get("notes") or "",
         "day": day,
+        "end_day": day,
         "start": start_h,
         "end": end_h,
-        "done": item.get("status") == "completed",
+        "all_day": all_day,
+        "done": done,
     }
 
 
@@ -440,9 +568,11 @@ def update_google_task(token: str, gtask_ref: str, task: Dict[str, Any]) -> None
         "status": "completed" if task.get("done") else "needsAction",
         "due": f"{due_day.isoformat()}T00:00:00.000Z",
     }
-    r = httpx.patch(f"{TASKS_API}/lists/{list_id}/tasks/{task_id}", headers=_auth(token), json=body, timeout=20)
-    if r.status_code not in (200, 403, 404, 410):
-        r.raise_for_status()
+    el = urllib.parse.quote(list_id, safe="")
+    et = urllib.parse.quote(task_id, safe="")
+    r = httpx.patch(f"{TASKS_API}/lists/{el}/tasks/{et}", headers=_auth(token), json=body, timeout=20)
+    if r.status_code not in (200, 404, 410):
+        _check_google_response(r, "Google Tasks API")
 
 
 def delete_google_task(token: str, gtask_ref: str) -> None:
@@ -450,6 +580,8 @@ def delete_google_task(token: str, gtask_ref: str) -> None:
     if len(parts) != 3:
         return
     _, list_id, task_id = parts
-    r = httpx.delete(f"{TASKS_API}/lists/{list_id}/tasks/{task_id}", headers=_auth(token), timeout=20)
-    if r.status_code not in (200, 204, 403, 404, 410):
-        r.raise_for_status()
+    el = urllib.parse.quote(list_id, safe="")
+    et = urllib.parse.quote(task_id, safe="")
+    r = httpx.delete(f"{TASKS_API}/lists/{el}/tasks/{et}", headers=_auth(token), timeout=20)
+    if r.status_code not in (200, 204, 404, 410):
+        _check_google_response(r, "Google Tasks API")

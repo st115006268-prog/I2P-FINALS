@@ -50,7 +50,7 @@ class GoogleConnectIn(GoogleTokenIn):
     user_id: int
 
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+USERNAME_RE = re.compile(r"^[^\s]{3,64}$")
 
 
 class SignupIn(BaseModel):
@@ -161,8 +161,10 @@ class TaskCreate(BaseModel):
     user_id: int = 1
     title: str
     day: str  # YYYY-MM-DD
+    end_day: Optional[str] = None  # YYYY-MM-DD (inclusive; defaults to day)
     start: float = 9.0
     end: float = 10.0
+    all_day: bool = False
     color: str = "teal"
     done: bool = False
     notes: str = ""
@@ -171,8 +173,10 @@ class TaskCreate(BaseModel):
 class TaskUpdate(BaseModel):
     title: Optional[str] = None
     day: Optional[str] = None
+    end_day: Optional[str] = None
     start: Optional[float] = None
     end: Optional[float] = None
+    all_day: Optional[bool] = None
     color: Optional[str] = None
     done: Optional[bool] = None
     notes: Optional[str] = None
@@ -301,20 +305,31 @@ def _decode_deck_name(raw: str, card_count: int) -> Dict[str, Any]:
 
 
 def _task_dict(row) -> Dict[str, Any]:
+    keys = row.keys()
     day = (row["exam_date"] or date.today().isoformat())[:10]
+    raw_end_day = row["end_date"] if "end_date" in keys and row["end_date"] else day
+    end_day = str(raw_end_day)[:10]
+    if end_day < day:
+        end_day = day
+    all_day = bool(row["all_day"]) if "all_day" in keys and row["all_day"] is not None else False
     try:
-        start = float(row["scheduled_time"]) if row["scheduled_time"] is not None else 9.0
+        start = float(row["scheduled_time"]) if row["scheduled_time"] is not None else (0.0 if all_day else 9.0)
     except (TypeError, ValueError):
-        start = 9.0
-    end = row["end_time"] if row["end_time"] is not None else start + 1.0
+        start = 0.0 if all_day else 9.0
+    if all_day:
+        start, end = 0.0, 24.0
+    else:
+        end = row["end_time"] if row["end_time"] is not None else min(24.0, start + 1.0)
     color = row["color"] if row["color"] in TASK_COLORS else "teal"
     return {
         "id": row["task_id"],
         "user_id": row["user_id"],
         "title": row["task_name"],
         "day": day,
-        "start": start,
+        "end_day": end_day,
+        "start": float(start),
         "end": float(end),
+        "all_day": all_day,
         "color": color,
         "done": row["status"] == "Completed",
         "notes": row["notes"] or "",
@@ -324,9 +339,14 @@ def _task_dict(row) -> Dict[str, Any]:
     }
 
 
-def _clamp_hours(start: float, end: float) -> tuple[float, float]:
+def _clamp_hours(start: float, end: float, all_day: bool = False, multi_day: bool = False) -> tuple[float, float]:
+    if all_day:
+        return 0.0, 24.0
     start = max(0.0, min(23.75, float(start)))
-    end = max(start + 0.25, min(24.0, float(end)))
+    if multi_day:
+        end = max(0.25, min(24.0, float(end)))
+    else:
+        end = max(start + 0.25, min(24.0, float(end)))
     return round(start, 4), round(end, 4)
 
 
@@ -410,20 +430,20 @@ def _verify_password(password: str, stored: str) -> bool:
 
 @app.post("/api/auth/signup", response_model=UserResponse)
 def signup(body: SignupIn):
-    """Create a new account with email + password."""
-    email = body.email.lower().strip()
-    name = (body.name or "").strip() or email.split("@")[0]
-    if not EMAIL_RE.match(email):
-        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    """Create a new account with username + password."""
+    username = body.email.lower().strip()
+    name = (body.name or "").strip() or username.split("@")[0]
+    if not USERNAME_RE.match(username):
+        raise HTTPException(status_code=400, detail="Username must be 3–64 characters with no spaces.")
     if len(body.password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
     with get_db() as conn:
-        if conn.execute("SELECT 1 FROM Users WHERE LOWER(email) = ?", (email,)).fetchone():
-            raise HTTPException(status_code=409, detail="An account with this email already exists. Please log in.")
+        if conn.execute("SELECT 1 FROM Users WHERE LOWER(email) = ?", (username,)).fetchone():
+            raise HTTPException(status_code=409, detail="That username is already taken. Please log in or pick another.")
         cur = conn.execute(
             "INSERT INTO Users (email, password_hash, name, bio, member_since, auth_provider, settings_json) "
             "VALUES (?, ?, ?, ?, ?, 'password', ?)",
-            (email, _hash_password(body.password), name, f"Hi! I'm {name}, studying with Arcadia.",
+            (username, _hash_password(body.password), name, f"Hi! I'm {name}, studying with Arcadia.",
              date.today().strftime("%B %Y"), json.dumps(DEFAULT_SETTINGS)),
         )
         user_id = cur.lastrowid
@@ -433,12 +453,12 @@ def signup(body: SignupIn):
 
 @app.post("/api/auth/login", response_model=UserResponse)
 def login(body: LoginIn):
-    """Log in with email + password."""
-    email = body.email.lower().strip()
+    """Log in with username + password (existing email logins work as usernames)."""
+    username = body.email.lower().strip()
     with get_db() as conn:
-        row = conn.execute("SELECT * FROM Users WHERE LOWER(email) = ?", (email,)).fetchone()
+        row = conn.execute("SELECT * FROM Users WHERE LOWER(email) = ?", (username,)).fetchone()
         if not row or not _verify_password(body.password, row["password_hash"]):
-            raise HTTPException(status_code=401, detail="Incorrect email or password.")
+            raise HTTPException(status_code=401, detail="Incorrect username or password.")
         return _user_response(conn, row["user_id"])
 
 
@@ -874,13 +894,18 @@ def get_tasks(user_id: int = 1):
 
 @app.post("/api/tasks", status_code=status.HTTP_201_CREATED)
 def create_task(task: TaskCreate):
-    start, end = _clamp_hours(task.start, task.end)
+    day = task.day[:10]
+    end_day = (task.end_day or day)[:10]
+    if end_day < day:
+        end_day = day
+    all_day = bool(task.all_day)
+    start, end = _clamp_hours(task.start, task.end, all_day=all_day, multi_day=end_day > day)
     color = task.color if task.color in TASK_COLORS else "teal"
     with get_db() as conn:
         cur = conn.execute(
-            "INSERT INTO Tasks (user_id, task_name, exam_date, scheduled_time, end_time, color, status, notes, source, "
-            "gcal_dirty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'arcadia', 1)",
-            (task.user_id, task.title.strip(), task.day[:10], str(start), end, color,
+            "INSERT INTO Tasks (user_id, task_name, exam_date, end_date, scheduled_time, end_time, all_day, color, "
+            "status, notes, source, gcal_dirty) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'arcadia', 1)",
+            (task.user_id, task.title.strip(), day, end_day, str(start), end, 1 if all_day else 0, color,
              "Completed" if task.done else "Pending", task.notes),
         )
         return _task_dict(conn.execute("SELECT * FROM Tasks WHERE task_id = ?", (cur.lastrowid,)).fetchone())
@@ -893,19 +918,30 @@ def update_task(task_id: int, update: TaskUpdate):
         if not row:
             raise HTTPException(status_code=404, detail="Task not found")
         cur = _task_dict(row)
+        day = (update.day if update.day is not None else cur["day"])[:10]
+        if update.end_day is not None:
+            end_day = update.end_day[:10]
+        elif update.day is not None and cur["end_day"] == cur["day"]:
+            end_day = day
+        else:
+            end_day = cur["end_day"]
+        if end_day < day:
+            end_day = day
+        all_day = bool(update.all_day) if update.all_day is not None else bool(cur["all_day"])
         start, end = _clamp_hours(
             update.start if update.start is not None else cur["start"],
             update.end if update.end is not None else cur["end"],
+            all_day=all_day,
+            multi_day=end_day > day,
         )
         color = update.color if update.color in TASK_COLORS else cur["color"]
         done = update.done if update.done is not None else cur["done"]
         conn.execute(
-            "UPDATE Tasks SET task_name = ?, exam_date = ?, scheduled_time = ?, end_time = ?, color = ?, status = ?, "
-            "notes = ?, gcal_dirty = 1 WHERE task_id = ?",
+            "UPDATE Tasks SET task_name = ?, exam_date = ?, end_date = ?, scheduled_time = ?, end_time = ?, "
+            "all_day = ?, color = ?, status = ?, notes = ?, gcal_dirty = 1 WHERE task_id = ?",
             (
                 (update.title if update.title is not None else cur["title"]).strip(),
-                (update.day if update.day is not None else cur["day"])[:10],
-                str(start), end, color, "Completed" if done else "Pending",
+                day, end_day, str(start), end, 1 if all_day else 0, color, "Completed" if done else "Pending",
                 update.notes if update.notes is not None else cur["notes"],
                 task_id,
             ),
@@ -946,9 +982,15 @@ def suggest_task(body: UserIdIn):
     title = title_t.format(deck=deck_title)
 
     def free(day: date, start: float) -> bool:
+        iso = day.isoformat()
         for t in tasks:
-            if t["day"] == day.isoformat() and start < t["end"] and start + dur > t["start"]:
-                return False
+            if t.get("all_day"):
+                continue
+            if t["day"] <= iso <= t.get("end_day", t["day"]):
+                t_start = t["start"] if t["day"] == iso else 0.0
+                t_end = t["end"] if t.get("end_day", t["day"]) == iso else 24.0
+                if start < t_end and start + dur > t_start:
+                    return False
         return True
 
     day = now.date()
@@ -1034,8 +1076,18 @@ def google_sync(body: UserIdIn):
     """Two-way sync between Arcadia tasks and the user's Google Calendar events & Google Tasks."""
     uid = body.user_id
     report = {"pushed": 0, "pulled": 0, "updated": 0, "removed": 0, "errors": []}
-    window_start = date.today() - timedelta(days=14)
-    window_end = date.today() + timedelta(days=60)
+    window_start = date.today() - timedelta(days=30)
+    window_end = date.today() + timedelta(days=120)
+    arcadia_footer = "\n\nCreated with Arcadia study planner."
+
+    def _clean_notes(raw: Any) -> str:
+        text = str(raw or "")
+        if text.endswith(arcadia_footer):
+            text = text[: -len(arcadia_footer)]
+        elif text.strip() == arcadia_footer.strip():
+            text = ""
+        return text
+
     with get_db() as conn:
         token = _calendar_token(conn, uid)
 
@@ -1050,6 +1102,7 @@ def google_sync(body: UserIdIn):
             report["errors"].append(str(exc))
 
         # 1) events / tasks deleted in Arcadia
+        deleted_ids: set[str] = set()
         for d in conn.execute("SELECT rowid, event_id FROM GcalDeletions WHERE user_id = ?", (uid,)).fetchall():
             ev_id = d["event_id"] or ""
             is_gtask = ev_id.startswith("gtask:")
@@ -1061,6 +1114,8 @@ def google_sync(body: UserIdIn):
                 else:
                     google.delete_event(token, ev_id)
                 conn.execute("DELETE FROM GcalDeletions WHERE rowid = ?", (d["rowid"],))
+                if ev_id:
+                    deleted_ids.add(ev_id)
             except Exception as exc:
                 report["errors"].append(f"delete: {exc}")
 
@@ -1098,78 +1153,140 @@ def google_sync(body: UserIdIn):
                 report["errors"].append(f"push '{t['title']}': {exc}")
         conn.commit()
 
-        # 3) import / update events (timed + all-day) from Google Calendar
-        live_events = {ev["id"]: ev for ev in events if ev.get("status") != "cancelled"} if calendar_ok else {}
+        # 3) import / update events (timed, multi-day, and all-day) from Google Calendar
+        live_events = {
+            ev["id"]: ev for ev in events
+            if ev.get("id") and ev.get("status") != "cancelled"
+        } if calendar_ok else {}
         linked = {r["gcal_event_id"]: r for r in conn.execute(
             "SELECT * FROM Tasks WHERE user_id = ? AND gcal_event_id IS NOT NULL", (uid,)).fetchall()}
 
         for ev_id, ev in live_events.items():
-            parsed = google.parse_event_time(ev)
-            if parsed is None:
+            if ev_id in deleted_ids or ev_id in just_synced_ids:
                 continue
-            raw_summary = (ev.get("summary") or "(no title)").strip()
-            marked_done = raw_summary.endswith("✓")
-            title = raw_summary.removesuffix("✓").strip() or "(no title)"
-            row = linked.get(ev_id)
-            if row is not None:
-                t = _task_dict(row)
-                if row["gcal_dirty"]:
+            try:
+                parsed = google.parse_event_time(ev)
+                if parsed is None:
                     continue
-                changed = (t["title"] != title or t["day"] != parsed["day"].isoformat()
-                           or abs(t["start"] - parsed["start"]) > 0.01 or abs(t["end"] - parsed["end"]) > 0.01)
-                if changed:
-                    conn.execute(
-                        "UPDATE Tasks SET task_name = ?, exam_date = ?, scheduled_time = ?, end_time = ?, gcal_dirty = 0 "
-                        "WHERE task_id = ?",
-                        (title, parsed["day"].isoformat(), str(parsed["start"]), parsed["end"], t["id"]),
+                raw_summary = (ev.get("summary") or "(no title)").strip()
+                marked_done = raw_summary.endswith("✓")
+                title = raw_summary.removesuffix("✓").strip() or "(no title)"
+                notes = _clean_notes(ev.get("description"))
+                day_iso = parsed["day"].isoformat()
+                end_day_iso = (parsed.get("end_day") or parsed["day"]).isoformat()
+                all_day = bool(parsed.get("all_day"))
+                start_h, end_h = _clamp_hours(
+                    parsed["start"], parsed["end"], all_day=all_day, multi_day=end_day_iso > day_iso
+                )
+                row = linked.get(ev_id)
+                if row is not None:
+                    t = _task_dict(row)
+                    if row["gcal_dirty"]:
+                        continue
+                    changed = (
+                        t["title"] != title
+                        or t["day"] != day_iso
+                        or t["end_day"] != end_day_iso
+                        or bool(t["all_day"]) != all_day
+                        or (not all_day and (abs(t["start"] - start_h) > 0.01 or abs(t["end"] - end_h) > 0.01))
+                        or t["done"] != marked_done
+                        or (t.get("notes") or "") != notes
                     )
-                    report["updated"] += 1
-                continue
-            private = ((ev.get("extendedProperties") or {}).get("private") or {})
-            if private.get("arcadia_task_id"):
-                continue  # created by Arcadia on another device / already deleted here
-            conn.execute(
-                "INSERT INTO Tasks (user_id, task_name, exam_date, scheduled_time, end_time, color, status, notes, "
-                "source, gcal_event_id, gcal_dirty) VALUES (?, ?, ?, ?, ?, 'blue', ?, ?, 'gcal', ?, 0)",
-                (uid, title, parsed["day"].isoformat(), str(parsed["start"]), parsed["end"],
-                 "Completed" if marked_done else "Pending", ev.get("description") or "", ev_id),
-            )
-            report["pulled"] += 1
+                    if changed:
+                        conn.execute(
+                            "UPDATE Tasks SET task_name = ?, exam_date = ?, end_date = ?, scheduled_time = ?, "
+                            "end_time = ?, all_day = ?, status = ?, notes = ?, gcal_dirty = 0 WHERE task_id = ?",
+                            (title, day_iso, end_day_iso, str(start_h), end_h, 1 if all_day else 0,
+                             "Completed" if marked_done else "Pending", notes, t["id"]),
+                        )
+                        report["updated"] += 1
+                    continue
+                private = ((ev.get("extendedProperties") or {}).get("private") or {})
+                if private.get("arcadia_task_id"):
+                    continue  # created by Arcadia on another device / already deleted here
+                conn.execute(
+                    "INSERT INTO Tasks (user_id, task_name, exam_date, end_date, scheduled_time, end_time, all_day, "
+                    "color, status, notes, source, gcal_event_id, gcal_dirty) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'blue', ?, ?, 'gcal', ?, 0)",
+                    (uid, title, day_iso, end_day_iso, str(start_h), end_h, 1 if all_day else 0,
+                     "Completed" if marked_done else "Pending", notes, ev_id),
+                )
+                report["pulled"] += 1
+            except Exception as exc:
+                ev_title = (ev.get("summary") or ev_id or "event")
+                report["errors"].append(f"import '{ev_title}': {exc}")
 
-        # 3b) pull Google Tasks (gracefully empty if Tasks API isn't enabled)
-        gtasks = google.list_google_tasks(token, window_start, window_end)
+        # 3b) pull Google Tasks (report clear setup guidance if Tasks API/scope is missing)
+        tok_row = conn.execute("SELECT scope FROM GoogleTokens WHERE user_id = ?", (uid,)).fetchone()
+        has_tasks_scope = bool(tok_row and google.SCOPE_TASKS in (tok_row["scope"] or ""))
+        gtasks: list = []
+        has_gtask_api = False
+        if has_tasks_scope:
+            gtasks, has_gtask_api, gtasks_error = google.list_google_tasks_with_status(token, window_start, window_end)
+            if gtasks_error:
+                report["errors"].append(gtasks_error)
+        else:
+            report["errors"].append(
+                "Google Tasks permission was not granted yet. Open Google Calendar settings, click Disconnect, "
+                "then Connect Google Calendar again and tick all permission checkboxes to sync Google Tasks."
+            )
         live_gtasks = {gt["gcal_event_id"]: gt for gt in gtasks}
         for gt_id, gt in live_gtasks.items():
-            row = linked.get(gt_id)
-            status_val = "Completed" if gt["done"] else "Pending"
-            if row is not None:
-                t = _task_dict(row)
-                if row["gcal_dirty"]:
-                    continue
-                changed = (t["title"] != gt["title"] or t["day"] != gt["day"].isoformat()
-                           or t["done"] != gt["done"] or (t.get("notes") or "") != (gt.get("notes") or ""))
-                if changed:
-                    conn.execute(
-                        "UPDATE Tasks SET task_name = ?, exam_date = ?, scheduled_time = ?, end_time = ?, "
-                        "status = ?, notes = ?, gcal_dirty = 0 WHERE task_id = ?",
-                        (gt["title"], gt["day"].isoformat(), str(gt["start"]), gt["end"], status_val,
-                         gt["notes"], t["id"]),
-                    )
-                    report["updated"] += 1
+            if gt_id in deleted_ids or gt_id in just_synced_ids:
                 continue
-            conn.execute(
-                "INSERT INTO Tasks (user_id, task_name, exam_date, scheduled_time, end_time, color, status, notes, "
-                "source, gcal_event_id, gcal_dirty) VALUES (?, ?, ?, ?, ?, 'blue', ?, ?, 'gcal', ?, 0)",
-                (uid, gt["title"], gt["day"].isoformat(), str(gt["start"]), gt["end"],
-                 status_val, gt["notes"], gt_id),
-            )
-            report["pulled"] += 1
+            try:
+                row = linked.get(gt_id)
+                status_val = "Completed" if gt["done"] else "Pending"
+                day_iso = gt["day"].isoformat()
+                end_day_iso = (gt.get("end_day") or gt["day"]).isoformat()
+                all_day = bool(gt.get("all_day"))
+                start_h, end_h = _clamp_hours(
+                    gt["start"], gt["end"], all_day=all_day, multi_day=end_day_iso > day_iso
+                )
+                if row is not None:
+                    t = _task_dict(row)
+                    if row["gcal_dirty"]:
+                        continue
+                    # Google Tasks API v1 strips time-of-day from `due` (always midnight UTC).
+                    # If the user already assigned a specific time in Arcadia, preserve it across syncs.
+                    keep_local_time = all_day and not bool(t["all_day"])
+                    eff_all_day = False if keep_local_time else all_day
+                    eff_start = t["start"] if keep_local_time else start_h
+                    eff_end = t["end"] if keep_local_time else end_h
+                    eff_end_day = t["end_day"] if (keep_local_time and t["day"] == day_iso) else end_day_iso
+                    changed = (
+                        t["title"] != gt["title"]
+                        or t["day"] != day_iso
+                        or t["end_day"] != eff_end_day
+                        or bool(t["all_day"]) != eff_all_day
+                        or (not eff_all_day and (abs(t["start"] - eff_start) > 0.01 or abs(t["end"] - eff_end) > 0.01))
+                        or t["done"] != gt["done"]
+                        or (t.get("notes") or "") != (gt.get("notes") or "")
+                    )
+                    if changed:
+                        conn.execute(
+                            "UPDATE Tasks SET task_name = ?, exam_date = ?, end_date = ?, scheduled_time = ?, "
+                            "end_time = ?, all_day = ?, status = ?, notes = ?, gcal_dirty = 0 WHERE task_id = ?",
+                            (gt["title"], day_iso, eff_end_day, str(eff_start), eff_end, 1 if eff_all_day else 0,
+                             status_val, gt["notes"], t["id"]),
+                        )
+                        report["updated"] += 1
+                    continue
+                conn.execute(
+                    "INSERT INTO Tasks (user_id, task_name, exam_date, end_date, scheduled_time, end_time, all_day, "
+                    "color, status, notes, source, gcal_event_id, gcal_dirty) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'blue', ?, ?, 'gcal', ?, 0)",
+                    (uid, gt["title"], day_iso, end_day_iso, str(start_h), end_h, 1 if all_day else 0,
+                     status_val, gt["notes"], gt_id),
+                )
+                report["pulled"] += 1
+            except Exception as exc:
+                report["errors"].append(f"import task '{gt.get('title') or gt_id}': {exc}")
 
         # 4) events / tasks deleted in Google -> remove the local copy (inside the synced window only)
         live_all = set(live_events.keys()) | set(live_gtasks.keys())
-        has_gtask_api = bool(live_gtasks)
         for ev_id, row in linked.items():
-            if ev_id in live_all or ev_id in just_synced_ids or row["gcal_dirty"]:
+            if ev_id in live_all or ev_id in just_synced_ids or ev_id in deleted_ids or row["gcal_dirty"]:
                 continue
             is_gtask = str(ev_id).startswith("gtask:")
             if is_gtask and not has_gtask_api:
@@ -1177,7 +1294,8 @@ def google_sync(body: UserIdIn):
             if not is_gtask and not calendar_ok:
                 continue
             day = (row["exam_date"] or "")[:10]
-            if window_start.isoformat() <= day < window_end.isoformat():
+            end_day = ((row["end_date"] if "end_date" in row.keys() and row["end_date"] else day) or day)[:10]
+            if end_day >= window_start.isoformat() and day < window_end.isoformat():
                 conn.execute("DELETE FROM Tasks WHERE task_id = ?", (row["task_id"],))
                 report["removed"] += 1
     return report

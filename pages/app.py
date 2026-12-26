@@ -277,7 +277,25 @@ class AppContext:
                 changed = report.get("pushed", 0) + report.get("pulled", 0) + report.get("updated", 0) + \
                     report.get("removed", 0)
                 if report.get("errors") and not silent:
-                    self.toast(report["errors"][0], kind="warning", title="Calendar sync")
+                    err_msg = str(report["errors"][0])
+                    lower_err = err_msg.lower()
+                    actions = None
+                    if "tasks api" in lower_err and "not enabled" in lower_err:
+                        from core import google
+
+                        actions = [("Enable Tasks API", lambda: self.page.run_task(
+                            self.open_url, google.tasks_api_enable_url()))]
+                    elif "calendar api" in lower_err and "not enabled" in lower_err:
+                        from core import google
+
+                        actions = [("Enable Calendar API", lambda: self.page.run_task(
+                            self.open_url, google.calendar_api_enable_url()))]
+                    elif "permission" in lower_err or "reconnect" in lower_err:
+                        from pages.study_planner import open_google_calendar_dialog
+
+                        actions = [("Google settings", lambda: open_google_calendar_dialog())]
+                    self.toast(err_msg, kind="warning", title="Calendar sync", actions=actions,
+                               duration=14 if actions else 6)
                 elif not silent:
                     self.toast(
                         f"{report.get('pushed', 0)} sent · {report.get('pulled', 0)} imported · "

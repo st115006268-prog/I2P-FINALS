@@ -175,6 +175,8 @@ def init_db() -> None:
             ("source", "VARCHAR(20) DEFAULT 'arcadia'"),
             ("gcal_dirty", "INT DEFAULT 1"),
             ("notes", "TEXT DEFAULT ''"),
+            ("all_day", "INT DEFAULT 0"),
+            ("end_date", "TIMESTAMP"),
         ])
         conn.execute(
             """

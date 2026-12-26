@@ -38,7 +38,9 @@ async def check_reminders_once() -> None:
     today = date.today()
     now_h = now.hour + now.minute / 60 + now.second / 3600
     for t in tasks:
-        if t["day"] != today or t.get("done"):
+        if t.get("done") or t.get("all_day"):
+            continue
+        if t["day"] != today:
             continue
         minutes_left = (t["start"] - now_h) * 60
         key = (t["id"], today.isoformat(), t["start"])
@@ -100,8 +102,14 @@ def next_task_today() -> dict | None:
     except Exception:
         return None
     now = datetime.now()
+    today = date.today()
     now_h = now.hour + now.minute / 60
-    upcoming = [t for t in tasks if t["day"] == date.today() and not t.get("done") and t["end"] > now_h]
-    upcoming.sort(key=lambda t: t["start"])
+    upcoming = [
+        t for t in tasks
+        if not t.get("done")
+        and t["day"] <= today <= t.get("end_day", t["day"])
+        and (t.get("all_day") or t.get("end_day", t["day"]) > today or t["end"] > now_h)
+    ]
+    upcoming.sort(key=lambda t: (1 if t.get("all_day") else 0, t["start"]))
     return upcoming[0] if upcoming else None
 

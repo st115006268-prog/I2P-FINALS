@@ -82,7 +82,7 @@ class ProfilePage:
 
         APP.show_dialog(dialog(
             "Edit profile",
-            ft.Column([name_f, txt(f"Email: {p.get('email', '')} (can't be changed)", 12, C.MUTED),
+            ft.Column([name_f, txt(f"Username: {p.get('email', '')} (can't be changed)", 12, C.MUTED),
                        school_f, major_f, year_f, bio_f], spacing=12, tight=True, scroll=ft.ScrollMode.AUTO),
             [ghost_button("Cancel", lambda _: APP.close_dialog()), primary_button("Save changes", save)],
             icon=ft.Icons.PERSON_OUTLINE,
@@ -137,7 +137,7 @@ class ProfilePage:
                     ft.Container(bgcolor=C.CHIP, border_radius=14, padding=ft.Padding.symmetric(horizontal=11, vertical=5),
                                  content=txt(f"Member since {p.get('member_since', '')}", 11.5, C.MUTED))]),
             ft.Row([field("Full name", p.get("name", "")), ft.Container(width=30),
-                    field("Email address", p.get("email", ""))]),
+                    field("Username", p.get("email", ""))]),
             ft.Row([field("School", p.get("school", "")), ft.Container(width=30),
                     field("Major or course", p.get("major", ""))]),
             ft.Row([field("Year of study", p.get("year", "")), ft.Container(width=30),
@@ -344,14 +344,19 @@ class ProfilePage:
         account = self.section(ft.Icons.MANAGE_ACCOUNTS_OUTLINED, "Account", "Profile and session", [
             setting_row("Profile details", "Name, school, major, year and bio.",
                         secondary_button("Edit profile", self.edit_profile_dialog, height=38), divider=False),
-            setting_row("Sign out", "You can log back in with your email and password.",
+            setting_row("Sign out", "You can log back in with your username and password.",
                         danger_button("Log out", lambda _: APP.logout(), icon=ft.Icons.LOGOUT, height=38)),
         ])
 
-        return ft.Row([
-            ft.Column([appearance, timer], spacing=20, expand=True),
-            ft.Column([reminders, google_sec, ai_sec, account], spacing=20, expand=True),
-        ], spacing=20, vertical_alignment=ft.CrossAxisAlignment.START)
+        return ft.ResponsiveRow(
+            [
+                ft.Column([appearance, timer], spacing=20, col={"xs": 12, "xl": 6}),
+                ft.Column([reminders, google_sec, ai_sec, account], spacing=20, col={"xs": 12, "xl": 6}),
+            ],
+            spacing=20,
+            run_spacing=20,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
 
     # ------------------------------------------------------------ layout
     def render(self) -> None:

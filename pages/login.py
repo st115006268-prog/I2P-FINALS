@@ -1,4 +1,4 @@
-"""Log in / sign up page (email + password, stored in the local database)."""
+"""Log in / sign up page (username + password, stored in the local database)."""
 from __future__ import annotations
 
 import flet as ft
@@ -83,7 +83,7 @@ def auth_panel() -> ft.Container:
     st = {"mode": "login", "busy": False}
 
     name_field = text_field("Full name", hint="Your name", visible=False)
-    email_field = text_field("Email", hint="you@example.com", keyboard_type=ft.KeyboardType.EMAIL)
+    username_field = text_field("Username", hint="Enter your username")
     password_field = text_field("Password", password=True, can_reveal_password=True)
     confirm_field = text_field("Confirm password", password=True, can_reveal_password=True, visible=False)
     error_text = txt("", 13, C.DANGER, visible=False)
@@ -128,13 +128,17 @@ def auth_panel() -> ft.Container:
     async def submit(_=None) -> None:
         if st["busy"]:
             return
-        email = (email_field.value or "").strip()
+        username = (username_field.value or "").strip()
         password = password_field.value or ""
-        if not email or not password:
-            show_error("Please enter your email and password.")
+        if not username or not password:
+            show_error("Please enter your username and password.")
             APP.page.update()
             return
         if st["mode"] == "signup":
+            if len(username) < 3 or any(ch.isspace() for ch in username):
+                show_error("Username must be at least 3 characters with no spaces.")
+                APP.page.update()
+                return
             if len(password) < 6:
                 show_error("Password must be at least 6 characters.")
                 APP.page.update()
@@ -150,9 +154,9 @@ def auth_panel() -> ft.Container:
         try:
             import asyncio
             if st["mode"] == "signup":
-                await asyncio.to_thread(client.api_signup, (name_field.value or "").strip(), email, password)
+                await asyncio.to_thread(client.api_signup, (name_field.value or "").strip(), username, password)
             else:
-                await asyncio.to_thread(client.api_login, email, password)
+                await asyncio.to_thread(client.api_login, username, password)
         except Exception as exc:
             st["busy"] = False
             build_submit()
@@ -162,7 +166,7 @@ def auth_panel() -> ft.Container:
         st["busy"] = False
         await APP.after_login()
 
-    email_field.on_submit = submit
+    username_field.on_submit = submit
     password_field.on_submit = submit
     confirm_field.on_submit = submit
     build_submit()
@@ -177,7 +181,7 @@ def auth_panel() -> ft.Container:
         content=ft.Column(
             [
                 title, subtitle, ft.Container(height=6),
-                name_field, email_field, password_field, confirm_field,
+                name_field, username_field, password_field, confirm_field,
                 error_text,
                 submit_holder,
                 ft.Row([switch_prompt, switch_link], alignment=ft.MainAxisAlignment.CENTER, spacing=0),

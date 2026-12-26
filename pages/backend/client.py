@@ -258,8 +258,14 @@ def _task(t: Dict[str, Any]) -> Dict[str, Any]:
         t["day"] = date.fromisoformat(str(t.get("day"))[:10])
     except ValueError:
         t["day"] = date.today()
-    t["start"] = float(t.get("start", 9.0))
-    t["end"] = float(t.get("end", 10.0))
+    try:
+        end_d = date.fromisoformat(str(t.get("end_day") or t["day"].isoformat())[:10])
+    except ValueError:
+        end_d = t["day"]
+    t["end_day"] = max(t["day"], end_d)
+    t["all_day"] = bool(t.get("all_day", False))
+    t["start"] = 0.0 if t["all_day"] else float(t.get("start", 9.0))
+    t["end"] = 24.0 if t["all_day"] else float(t.get("end", 10.0))
     return t
 
 
@@ -268,16 +274,29 @@ def api_get_tasks() -> List[Dict[str, Any]]:
     return [_task(t) for t in _call("GET", "/api/tasks", lambda: api.get_tasks(uid), params={"user_id": uid})]
 
 
-def api_create_task(title: str, day: date, start: float, end: float, color: str = "teal",
-                    notes: str = "") -> Dict[str, Any]:
-    body = {"user_id": state.CURRENT_USER_ID, "title": title, "day": day.isoformat(), "start": start, "end": end,
-            "color": color, "done": False, "notes": notes}
+def api_create_task(title: str, day: date, start: float = 9.0, end: float = 10.0, color: str = "teal",
+                    notes: str = "", all_day: bool = False, end_day: Optional[date] = None) -> Dict[str, Any]:
+    ed = end_day if end_day is not None and end_day >= day else day
+    body = {
+        "user_id": state.CURRENT_USER_ID,
+        "title": title,
+        "day": day.isoformat(),
+        "end_day": ed.isoformat(),
+        "start": start,
+        "end": end,
+        "all_day": bool(all_day),
+        "color": color,
+        "done": False,
+        "notes": notes,
+    }
     return _task(_call("POST", "/api/tasks", lambda: api.create_task(api.TaskCreate(**body)), json=body))
 
 
 def api_update_task(task_id: int, **updates) -> Dict[str, Any]:
     if isinstance(updates.get("day"), date):
         updates["day"] = updates["day"].isoformat()
+    if isinstance(updates.get("end_day"), date):
+        updates["end_day"] = updates["end_day"].isoformat()
     return _task(_call("PATCH", f"/api/tasks/{task_id}", lambda: api.update_task(task_id, api.TaskUpdate(**updates)),
                        json=updates))
 

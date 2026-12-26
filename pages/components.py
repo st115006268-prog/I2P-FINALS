@@ -40,7 +40,7 @@ def _button(label: str, icon, on_click, bg: Optional[str], fg: str, hover: str, 
         border=ft.Border.all(1, border) if border else None,
         border_radius=10,
         padding=ft.Padding.symmetric(horizontal=16 if label else 0),
-        alignment=ft.Alignment.CENTER,
+        alignment=ft.Alignment.CENTER if (width is not None or expand) else None,
         ink=True,
         tooltip=tooltip,
         opacity=0.5 if disabled else 1,
@@ -101,21 +101,27 @@ def card(content: ft.Control, padding=24, radius: float = 16, **kw) -> ft.Contai
 
 def page_header(title: str, subtitle: str = "", actions: Optional[Iterable[ft.Control]] = None) -> ft.Container:
     return ft.Container(
-        height=96,
+        height=84,
         bgcolor=C.SURFACE,
         border=ft.Border.only(bottom=ft.BorderSide(1, C.BORDER)),
-        padding=ft.Padding.only(left=40, right=36),
+        padding=ft.Padding.symmetric(horizontal=28),
         content=ft.Row(
             [
                 ft.Column(
-                    [txt(title, 26, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT), txt(subtitle, 14, C.MUTED)],
+                    [
+                        txt(title, 24, C.INK, ft.FontWeight.W_700, font_family=DISPLAY_FONT,
+                            max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                        txt(subtitle, 13.5, C.MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ],
                     spacing=2,
                     alignment=ft.MainAxisAlignment.CENTER,
+                    expand=True,
                 ),
-                ft.Row(list(actions or []), spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Row(list(actions or []), spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, tight=True),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=16,
         ),
     )
 
@@ -138,17 +144,20 @@ def text_field(label: str = "", value: str = "", hint: str = "", **kw) -> ft.Tex
     )
 
 
-def dropdown(label: str, value: str, options: list[tuple[str, str]], on_select=None, width: float = 200,
+def dropdown(label: str, value: str, options: list[tuple[str, str]], on_select=None, width: Optional[float] = 200,
              **kw) -> ft.Dropdown:
+    extra = {"width": width} if width is not None else {}
+    if width is None and kw.get("expand") and "expanded_insets" not in kw:
+        extra["expanded_insets"] = 0
     return ft.Dropdown(
         label=label,
         value=value,
-        width=width,
         border=_border(),
         menu_height=320,
         text_size=14,
         options=[ft.DropdownOption(key=k, text=t) for k, t in options],
         on_select=on_select,
+        **extra,
         **kw,
     )
 
@@ -181,9 +190,10 @@ def switch(value: bool, on_change=None) -> ft.Switch:
     return ft.Switch(value=bool(value), active_color=WHITE, active_track_color=C.PRIMARY, on_change=on_change)
 
 
-def setting_row(title: str, subtitle: str, control: ft.Control, divider: bool = True) -> ft.Container:
+def setting_row(title: str, subtitle: str, control: ft.Control, divider: bool = True,
+                py: float = 14) -> ft.Container:
     return ft.Container(
-        padding=ft.Padding.symmetric(vertical=14),
+        padding=ft.Padding.symmetric(vertical=py),
         border=ft.Border.only(top=ft.BorderSide(1, C.BORDER)) if divider else None,
         content=ft.Row(
             [
@@ -191,7 +201,7 @@ def setting_row(title: str, subtitle: str, control: ft.Control, divider: bool = 
                           spacing=3, expand=True),
                 control,
             ],
-            spacing=16,
+            spacing=12,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )

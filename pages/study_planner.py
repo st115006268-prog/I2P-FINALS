@@ -35,12 +35,60 @@ END_HOUR_OPTIONS = [(str(h), f"{h:02d}") for h in range(25)]
 MINUTE_OPTIONS = [(str(m), f"{m:02d}") for m in range(0, 60, 5)]
 
 
-def _split(h: float) -> tuple[int, int]:
+def _split(h: float, is_end: bool = False) -> tuple[int, int]:
+    h = max(0.0, min(24.0, float(h)))
     whole = int(h)
     minutes = int(round((h - whole) * 60 / 5) * 5)
-    if minutes == 60:
+    if minutes >= 60:
         whole, minutes = whole + 1, 0
+    if is_end:
+        if whole >= 24:
+            return 24, 0
+        return whole, minutes
+    if whole >= 24:
+        return 23, 55
     return whole, minutes
+
+
+def _task_end_day(task: dict) -> date:
+    d = task["day"]
+    ed = task.get("end_day") or d
+    return ed if ed >= d else d
+
+
+def _task_covers_day(task: dict, d: date) -> bool:
+    return task["day"] <= d <= _task_end_day(task)
+
+
+def _task_day_slice(task: dict, d: date) -> tuple[bool, float, float]:
+    """Return (show_in_all_day_bar, start_h, end_h) for how ``task`` renders on day ``d``."""
+    if task.get("all_day"):
+        return True, 0.0, 24.0
+    start_d, end_d = task["day"], _task_end_day(task)
+    if start_d == end_d:
+        return False, float(task["start"]), float(task["end"])
+    if start_d < d < end_d:
+        return True, 0.0, 24.0
+    if d == start_d:
+        return False, float(task["start"]), 24.0
+    return False, 0.0, float(task["end"])
+
+
+def _format_task_when(task: dict, today: date) -> str:
+    start_d, end_d = task["day"], _task_end_day(task)
+    all_day = bool(task.get("all_day"))
+    if all_day:
+        if end_d > start_d:
+            return f"{start_d.strftime('%b %d')} – {end_d.strftime('%b %d')} · All day"
+        if start_d != today:
+            return f"{start_d.strftime('%a, %b ')}{start_d.day} · All day"
+        return "All day"
+    if end_d > start_d:
+        return f"{start_d.strftime('%b %d')} {fmt_hours(task['start'])} – {end_d.strftime('%b %d')} {fmt_hours(task['end'])}"
+    when = f"{fmt_hours(task['start'])} – {fmt_hours(task['end'])}"
+    if start_d != today:
+        when = start_d.strftime("%a, %b ") + str(start_d.day) + " · " + when
+    return when
 
 
 # ---------------------------------------------------------------- task dialog (also used by the AI chat)
@@ -49,21 +97,26 @@ def open_task_dialog(task: Optional[dict] = None, day: Optional[date] = None, st
     editing = task is not None
     if editing:
         day = task["day"]
-        start = task["start"]
-        end = task["end"]
+        end_day = _task_end_day(task)
+        all_day = bool(task.get("all_day"))
+        start = 9.0 if all_day else float(task["start"])
+        end = 10.0 if all_day else float(task["end"])
         title = task["title"]
         notes = task.get("notes", "")
     else:
         day = day or date.today()
+        end_day = day
+        all_day = False
         end = min(24.0, start + 1.0)
 
-    st = {"day": day}
+    st = {"day": day, "end_day": end_day}
     title_f = text_field("Task title", title, "e.g. Practice calculus problems", autofocus=not editing)
     notes_f = text_field("Notes (optional)", notes, multiline=True, min_lines=2, max_lines=5)
-    day_label = txt("", 14, C.INK, ft.FontWeight.W_600)
+    day_label = txt("", 13.5, C.INK, ft.FontWeight.W_600)
+    end_day_label = txt("", 13.5, C.INK, ft.FontWeight.W_600)
 
-    sh, sm = _split(start)
-    eh, em = _split(end)
+    sh, sm = _split(start, is_end=False)
+    eh, em = _split(end, is_end=True)
     start_h = dropdown("Start hour", str(sh), HOUR_OPTIONS, width=110)
     start_m = dropdown("Min", str(sm), MINUTE_OPTIONS, width=90)
     end_h = dropdown("End hour", str(eh), END_HOUR_OPTIONS, width=110)
@@ -72,39 +125,64 @@ def open_task_dialog(task: Optional[dict] = None, day: Optional[date] = None, st
                         [c for c in TASK_CATEGORIES if c[0] != "blue" or (editing and task.get("color") == "blue")],
                         width=220)
     error = txt("", 12.5, C.DANGER, visible=False)
+    all_day_cb = ft.Checkbox(label="All-day event", value=all_day, active_color=C.PRIMARY)
     done_cb = ft.Checkbox(label="Completed", value=bool(task.get("done")) if editing else False,
                           active_color=C.PRIMARY)
 
-    def show_day():
+    def show_days():
         d = st["day"]
-        day_label.value = ("Today · " if d == date.today() else "") + d.strftime("%A, %d %B %Y")
+        ed = st["end_day"]
+        day_label.value = ("Today · " if d == date.today() else "") + d.strftime("%a, %d %b %Y")
+        end_day_label.value = ("Same day · " if ed == d else "") + ed.strftime("%a, %d %b %Y")
 
-    show_day()
+    show_days()
 
-    def on_date(e):
+    def on_start_date(e):
         val = e.control.value
         if isinstance(val, datetime):
             val = val.date()
         if isinstance(val, date):
+            delta = st["end_day"] - st["day"]
             st["day"] = val
-            show_day()
+            if delta.days <= 0 or st["end_day"] < val:
+                st["end_day"] = val
+            show_days()
             try:
                 day_label.update()
+                end_day_label.update()
             except Exception:
                 pass
 
-    picker = ft.DatePicker(
+    def on_end_date(e):
+        val = e.control.value
+        if isinstance(val, datetime):
+            val = val.date()
+        if isinstance(val, date):
+            st["end_day"] = max(st["day"], val)
+            show_days()
+            try:
+                end_day_label.update()
+            except Exception:
+                pass
+
+    start_picker = ft.DatePicker(
         value=datetime(day.year, day.month, day.day),
         first_date=datetime(date.today().year - 1, 1, 1),
         last_date=datetime(date.today().year + 2, 12, 31),
-        on_change=on_date,
+        on_change=on_start_date,
+    )
+    end_picker = ft.DatePicker(
+        value=datetime(end_day.year, end_day.month, end_day.day),
+        first_date=datetime(date.today().year - 1, 1, 1),
+        last_date=datetime(date.today().year + 2, 12, 31),
+        on_change=on_end_date,
     )
 
     def quick(minutes: int):
         def handler(_):
-            s = int(start_h.value) + int(start_m.value) / 60
+            s = int(start_h.value or 9) + int(start_m.value or 0) / 60
             e_ = min(24.0, s + minutes / 60)
-            h, m = _split(e_)
+            h, m = _split(e_, is_end=True)
             end_h.value, end_m.value = str(h), str(m)
             try:
                 end_h.update()
@@ -113,35 +191,73 @@ def open_task_dialog(task: Optional[dict] = None, day: Optional[date] = None, st
                 pass
         return handler
 
+    time_section = ft.Column(
+        [
+            ft.Row([start_h, txt(":", 18, C.MUTED), start_m, ft.Container(width=8), txt("→", 16, C.MUTED),
+                    ft.Container(width=8), end_h, txt(":", 18, C.MUTED), end_m],
+                   spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([txt("Duration:", 12.5, C.MUTED)] + [
+                ft.Container(content=txt(lbl, 12.5, C.PRIMARY_TEXT, ft.FontWeight.W_600), bgcolor=C.PRIMARY_SOFT,
+                             border_radius=8, padding=ft.Padding.symmetric(horizontal=10, vertical=5), ink=True,
+                             on_click=quick(mins))
+                for lbl, mins in (("25 min", 25), ("30 min", 30), ("45 min", 45), ("1 h", 60), ("1.5 h", 90),
+                                  ("2 h", 120), ("3 h", 180))
+            ], spacing=6, wrap=True),
+        ],
+        spacing=10,
+        visible=not all_day,
+    )
+
+    def toggle_all_day(e):
+        time_section.visible = not bool(e.control.value)
+        try:
+            time_section.update()
+        except Exception:
+            pass
+
+    all_day_cb.on_change = toggle_all_day
+
     def save(_):
         name = (title_f.value or "").strip()
-        s = int(start_h.value) + int(start_m.value) / 60
-        e_ = int(end_h.value) + int(end_m.value) / 60
+        is_all_day = bool(all_day_cb.value)
         if not name:
             title_f.error_text = "Please enter a title"
             title_f.update()
             return
-        if e_ > 24:
-            e_ = 24.0
-        if e_ <= s:
-            error.value = "End time must be after the start time."
-            error.visible = True
-            error.update()
-            return
+        if is_all_day:
+            s, e_ = 0.0, 24.0
+        else:
+            s = int(start_h.value or 9) + int(start_m.value or 0) / 60
+            e_ = int(end_h.value or 10) + int(end_m.value or 0) / 60
+            if e_ > 24:
+                e_ = 24.0
+            if st["end_day"] == st["day"] and e_ <= s:
+                error.value = "End time must be after the start time."
+                error.visible = True
+                error.update()
+                return
         try:
             if editing:
-                client.api_update_task(task["id"], title=name, day=st["day"], start=s, end=e_,
-                                       color=color_dd.value, notes=notes_f.value or "", done=bool(done_cb.value))
+                client.api_update_task(
+                    task["id"], title=name, day=st["day"], end_day=st["end_day"],
+                    start=s, end=e_, all_day=is_all_day,
+                    color=color_dd.value, notes=notes_f.value or "", done=bool(done_cb.value),
+                )
             else:
-                client.api_create_task(name, st["day"], s, e_, color_dd.value, notes_f.value or "")
+                client.api_create_task(
+                    name, st["day"], s, e_, color_dd.value, notes_f.value or "",
+                    all_day=is_all_day, end_day=st["end_day"],
+                )
         except Exception as exc:
             error.value = str(exc)
             error.visible = True
             error.update()
             return
         APP.close_dialog()
-        APP.toast(f"“{name}” {'updated' if editing else 'added'} · {st['day'].strftime('%a %d %b')} "
-                  f"{fmt_hours(s)}–{fmt_hours(e_)}", kind="success")
+        when_str = "All day" if is_all_day else f"{fmt_hours(s)}–{fmt_hours(e_)}"
+        date_str = (f"{st['day'].strftime('%d %b')}–{st['end_day'].strftime('%d %b')}"
+                    if st["end_day"] > st["day"] else st["day"].strftime("%a %d %b"))
+        APP.toast(f"“{name}” {'updated' if editing else 'added'} · {date_str} {when_str}", kind="success")
         if on_saved:
             on_saved()
         elif APP.route == "/studyplanner":
@@ -177,27 +293,31 @@ def open_task_dialog(task: Optional[dict] = None, day: Optional[date] = None, st
         [
             title_f,
             ft.Row([
-                ft.Icon(ft.Icons.EVENT, size=18, color=C.PRIMARY_TEXT), day_label, ft.Container(expand=True),
-                secondary_button("Change date", lambda _: APP.page.show_dialog(picker), icon=ft.Icons.EDIT_CALENDAR,
-                                 height=36),
-            ], spacing=8),
-            ft.Row([start_h, txt(":", 18, C.MUTED), start_m, ft.Container(width=8), txt("→", 16, C.MUTED),
-                    ft.Container(width=8), end_h, txt(":", 18, C.MUTED), end_m],
-                   spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ft.Row([txt("Duration:", 12.5, C.MUTED)] + [
-                ft.Container(content=txt(lbl, 12.5, C.PRIMARY_TEXT, ft.FontWeight.W_600), bgcolor=C.PRIMARY_SOFT,
-                             border_radius=8, padding=ft.Padding.symmetric(horizontal=10, vertical=5), ink=True,
-                             on_click=quick(mins))
-                for lbl, mins in (("25 min", 25), ("30 min", 30), ("45 min", 45), ("1 h", 60), ("1.5 h", 90),
-                                  ("2 h", 120), ("3 h", 180))
-            ], spacing=6, wrap=True),
+                ft.Icon(ft.Icons.EVENT, size=18, color=C.PRIMARY_TEXT),
+                txt("Start:", 12.5, C.MUTED),
+                day_label,
+                ft.Container(expand=True),
+                secondary_button("Start date", lambda _: APP.page.show_dialog(start_picker),
+                                 icon=ft.Icons.EDIT_CALENDAR, height=34),
+            ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([
+                ft.Icon(ft.Icons.EVENT_REPEAT, size=18, color=C.MUTED),
+                txt("End:", 12.5, C.MUTED),
+                end_day_label,
+                ft.Container(expand=True),
+                secondary_button("End date", lambda _: APP.page.show_dialog(end_picker),
+                                 icon=ft.Icons.DATE_RANGE, height=34),
+            ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            all_day_cb,
+            time_section,
             color_dd,
             notes_f,
             done_cb if editing else ft.Container(),
             error,
         ],
-        spacing=12,
+        spacing=10,
         tight=True,
+        scroll=ft.ScrollMode.AUTO,
     )
     actions: list[ft.Control] = [ghost_button("Cancel", lambda _: APP.close_dialog()),
                                  primary_button("Save" if editing else "Add task", save)]
@@ -206,10 +326,17 @@ def open_task_dialog(task: Optional[dict] = None, day: Optional[date] = None, st
                    ghost_button("Focus on this", start_timer, icon=ft.Icons.TIMER_OUTLINED),
                    ft.Container(expand=True)] + actions
     if editing and task.get("source") == "gcal":
+        is_gtask = str(task.get("gcal_event_id") or "").startswith("gtask:")
+        banner_msg = (
+            "Imported from Google Tasks — Google's Tasks API only exposes the due date (not the clock time). "
+            "Any time you set here is preserved in Arcadia; for automatic time syncing, create a Google Calendar Event."
+            if is_gtask else
+            "Imported from Google Calendar — title and time changes are sent back to Google on the "
+            "next sync. Deleting it here also deletes the Google event."
+        )
         content.controls.insert(0, ft.Container(
             bgcolor=C.PRIMARY_SOFT, border_radius=8, padding=10,
-            content=txt("Imported from Google Calendar — title and time changes are sent back to Google on the "
-                        "next sync. Deleting it here also deletes the Google event.", 12, C.TEXT)))
+            content=txt(banner_msg, 12, C.TEXT)))
     APP.show_dialog(dialog("Edit task" if editing else "New task", content, actions, width=560,
                            icon=ft.Icons.EDIT_CALENDAR if editing else ft.Icons.ADD_TASK))
 
@@ -385,10 +512,13 @@ def open_google_calendar_dialog(on_changed: Optional[Callable[[], None]] = None)
             return
         set_msg(status="Browser opened — choose your Google account to connect…")
         try:
+            hint = state.GOOGLE.get("google_email") or (
+                state.USER.get("email") if "@" in (state.USER.get("email") or "") else None
+            )
             token = await asyncio.to_thread(
                 google.run_oauth_flow,
                 google.SCOPES_LOGIN,
-                state.GOOGLE.get("google_email") or state.USER.get("email") or None,
+                hint,
             )
             await asyncio.to_thread(client.api_google_connect, token)
         except google.OAuthCancelled:
@@ -408,10 +538,13 @@ def open_google_calendar_dialog(on_changed: Optional[Callable[[], None]] = None)
         set_msg(status="Browser opened — grant Arcadia access to your Google Calendar & Tasks…")
         try:
             scopes = google.SCOPES_LOGIN + google.SCOPES_CALENDAR_AND_TASKS
+            hint = state.GOOGLE.get("google_email") or (
+                state.USER.get("email") if "@" in (state.USER.get("email") or "") else None
+            )
             token = await asyncio.to_thread(
                 google.run_oauth_flow,
                 scopes,
-                state.GOOGLE.get("google_email") or state.USER.get("email") or None,
+                hint,
             )
             await asyncio.to_thread(client.api_google_connect, token)
         except google.OAuthCancelled:
@@ -445,14 +578,15 @@ def open_google_calendar_dialog(on_changed: Optional[Callable[[], None]] = None)
                 status=f"Synced ({pulled} imported · {pushed} sent · {updated} updated · {removed} removed).",
                 err=report["errors"][0],
             )
+            APP.toast(report["errors"][0], kind="warning", title="Calendar sync warning", duration=10)
         else:
             set_msg(status=f"Synced ✓ — {pulled} imported from Google · {pushed} sent · "
                            f"{updated} updated · {removed} removed.")
-        APP.toast(
-            f"{pulled} imported · {pushed} sent · {updated} updated · {removed} removed",
-            kind="success",
-            title="Google Calendar synced",
-        )
+            APP.toast(
+                f"{pulled} imported · {pushed} sent · {updated} updated · {removed} removed",
+                kind="success",
+                title="Google Calendar synced",
+            )
         notify_changed()
 
     def do_disconnect(_=None) -> None:
@@ -704,10 +838,13 @@ class PlannerPage:
                   duration=8)
         try:
             scopes = google.SCOPES_LOGIN + google.SCOPES_CALENDAR_AND_TASKS
+            hint = state.GOOGLE.get("google_email") or (
+                state.USER.get("email") if "@" in (state.USER.get("email") or "") else None
+            )
             token = await asyncio.to_thread(
                 google.run_oauth_flow,
                 scopes,
-                state.GOOGLE.get("google_email") or state.USER.get("email") or None,
+                hint,
             )
             await asyncio.to_thread(client.api_google_connect, token)
         except google.OAuthCancelled:
@@ -727,7 +864,7 @@ class PlannerPage:
 
     def sync_now(self, _=None) -> None:
         APP.toast("Syncing events and tasks with Google Calendar…", duration=2)
-        APP.sync_calendar_in_background(on_done=lambda r: self.refresh(), silent=False)
+        APP.sync_calendar_in_background(silent=False)
 
     # ------------------------------------------------------------ to-do
     def checkbox(self, task: dict) -> ft.Container:
@@ -744,9 +881,7 @@ class PlannerPage:
 
     def todo_item(self, task: dict) -> ft.Container:
         p = C.task(task["color"])
-        when = f"{fmt_hours(task['start'])} – {fmt_hours(task['end'])}"
-        if task["day"] != self.today:
-            when = task["day"].strftime("%a, %b ") + str(task["day"].day) + " · " + when
+        when = _format_task_when(task, self.today)
         badges: list[ft.Control] = []
         if task.get("source") == "gcal":
             badges.append(ft.Icon(ft.Icons.EVENT, size=14, color=p["dot"], tooltip="From Google Calendar"))
@@ -763,7 +898,8 @@ class PlannerPage:
                 ft.Column([
                     txt(task["title"], 14.5, C.INK, ft.FontWeight.W_500, max_lines=2,
                         style=ft.TextStyle(decoration=ft.TextDecoration.LINE_THROUGH) if task["done"] else None),
-                    ft.Row([txt(when, 12.5, C.MUTED)] + badges, spacing=6),
+                    ft.Row([txt(when, 12.5, C.MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)] + badges,
+                           spacing=6),
                 ], spacing=2, expand=True),
                 ft.Container(width=8, height=8, border_radius=4, bgcolor=p["dot"]),
                 icon_button(ft.Icons.PLAY_CIRCLE_OUTLINE, lambda _, t=task: self.focus_on(t), "Start focus timer",
@@ -780,14 +916,14 @@ class PlannerPage:
         APP.go("/studytimer")
 
     def build_todo(self) -> ft.Container:
-        key = lambda t: (t["day"], t["start"])
+        key = lambda t: (t["day"], 0 if t.get("all_day") else 1, t["start"])
         if self.tab == "today":
-            shown = sorted([t for t in self.tasks if t["day"] == self.today], key=key)
+            shown = sorted([t for t in self.tasks if _task_covers_day(t, self.today)], key=key)
         elif self.tab == "upcoming":
             shown = sorted([t for t in self.tasks if t["day"] > self.today and not t["done"]], key=key)[:30]
         else:
             shown = sorted([t for t in self.tasks if t["done"]], key=key, reverse=True)[:30]
-        today_tasks = [t for t in self.tasks if t["day"] == self.today]
+        today_tasks = [t for t in self.tasks if _task_covers_day(t, self.today)]
         done_n = sum(1 for t in today_tasks if t["done"])
         empty_msg = {"today": "Nothing planned for today.", "upcoming": "No upcoming tasks.",
                      "done": "No completed tasks yet."}[self.tab]
@@ -812,8 +948,8 @@ class PlannerPage:
                                    spacing=8, alignment=ft.MainAxisAlignment.CENTER),
                 ),
             ], spacing=16, tight=True),
-            width=TODO_W,
             radius=20,
+            col={"xs": 12, "xl": 4},
         )
 
     def _next_slot(self) -> float:
@@ -858,40 +994,67 @@ class PlannerPage:
         else:
             title, sub = a.strftime("%B %Y"), "Month overview — click a day to open it"
         return ft.Row([
-            ft.Column([txt(title, 21, C.INK, ft.FontWeight.W_700), txt(sub, 13.5, C.MUTED)], spacing=1),
+            ft.Column([txt(title, 21, C.INK, ft.FontWeight.W_700, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                       txt(sub, 13.5, C.MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)],
+                      spacing=1, expand=True),
             ft.Row([
                 segmented([("day", "Day"), ("week", "Week"), ("month", "Month")], v, self._set_view, item_w=64,
                           height=34, text_size=13),
                 secondary_button("Today", self._go_today, height=38),
                 icon_button(ft.Icons.CHEVRON_LEFT, lambda _: self.step(-1), "Previous", bg=C.SURFACE_2),
                 icon_button(ft.Icons.CHEVRON_RIGHT, lambda _: self.step(1), "Next", bg=C.SURFACE_2),
-            ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+            ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, tight=True),
+        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=12)
 
-    def event_block(self, task: dict, top: float, height: float) -> ft.Container:
+    def all_day_pill(self, task: dict) -> ft.Container:
         p = C.task(task["color"])
-        compact = height < 36
         return ft.Container(
-            left=3, right=3, top=top, height=height,
+            bgcolor=p["bg"],
+            border_radius=6,
+            opacity=0.6 if task["done"] else 1,
+            border=ft.Border.all(1, p["line"]),
+            padding=ft.Padding.symmetric(horizontal=6, vertical=3),
+            ink=True,
+            tooltip=f"{task['title']}\n{_format_task_when(task, self.today)}",
+            on_click=lambda _, t=task: self.edit_task(t),
+            content=ft.Row([
+                ft.Container(width=6, height=6, border_radius=3, bgcolor=p["edge"]),
+                txt(task["title"], 11.5, p["text"], ft.FontWeight.W_600, max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS, expand=True,
+                    style=ft.TextStyle(decoration=ft.TextDecoration.LINE_THROUGH) if task["done"] else None),
+            ], spacing=5, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        )
+
+    def event_block(self, task: dict, top: float, height: float, start_h: float, end_h: float,
+                    left_inset: float = 3) -> ft.Container:
+        p = C.task(task["color"])
+        compact = height < 42
+        max_title_lines = 1 if height < 60 else 2
+        return ft.Container(
+            left=left_inset, right=3, top=top, height=height,
             bgcolor=p["bg"], border_radius=8, opacity=0.55 if task["done"] else 1,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
             border=ft.Border(left=ft.BorderSide(3, p["edge"]), top=ft.BorderSide(0.8, p["line"]),
                              right=ft.BorderSide(0.8, p["line"]), bottom=ft.BorderSide(0.8, p["line"])),
-            padding=ft.Padding.only(left=7, right=5, top=2 if compact else 6, bottom=2),
+            padding=ft.Padding.only(left=7, right=5, top=2 if compact else 5, bottom=2),
             ink=True,
-            tooltip=f"{task['title']}\n{fmt_hours(task['start'])} – {fmt_hours(task['end'])}",
+            tooltip=f"{task['title']}\n{_format_task_when(task, self.today)}",
             on_click=lambda _, t=task: self.edit_task(t),
             content=ft.Column([
-                txt(task["title"], 12, p["text"], ft.FontWeight.W_600, max_lines=1 if compact else 2,
+                txt(task["title"], 12, p["text"], ft.FontWeight.W_600, max_lines=max_title_lines,
                     overflow=ft.TextOverflow.ELLIPSIS,
                     style=ft.TextStyle(decoration=ft.TextDecoration.LINE_THROUGH) if task["done"] else None),
-                *([txt(f"{fmt_hours(task['start'])}–{fmt_hours(task['end'])}", 10.5, p["text"])] if not compact
-                  else []),
+                *([txt(f"{fmt_hours(start_h)}–{fmt_hours(end_h)}", 10.5, p["text"], max_lines=1,
+                       overflow=ft.TextOverflow.ELLIPSIS)] if not compact else []),
             ], spacing=1),
         )
 
     def build_grid(self, days: list[date]) -> ft.Control:
         total_h = 24 * HOUR_H
         hdr: list[ft.Control] = [ft.Container(width=TIME_COL_W)]
+        all_day_per_day: list[list[dict]] = []
+        timed_per_day: list[list[tuple[dict, float, float]]] = []
+
         for d in days:
             is_today = d == self.today
             hdr.append(ft.Container(
@@ -904,6 +1067,49 @@ class PlannerPage:
                 ], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     alignment=ft.MainAxisAlignment.CENTER),
             ))
+            ad_list: list[dict] = []
+            tm_list: list[tuple[dict, float, float]] = []
+            for t in self.tasks:
+                if not _task_covers_day(t, d):
+                    continue
+                is_banner, sh, eh = _task_day_slice(t, d)
+                if is_banner:
+                    ad_list.append(t)
+                else:
+                    sh = max(0.0, min(23.75, sh))
+                    eh = max(sh + 0.25, min(24.0, eh))
+                    tm_list.append((t, sh, eh))
+            ad_list.sort(key=lambda t: (t["day"], t["title"].lower()))
+            tm_list.sort(key=lambda item: (item[1], item[2]))
+            all_day_per_day.append(ad_list)
+            timed_per_day.append(tm_list)
+
+        has_any_all_day = any(all_day_per_day)
+        all_day_bar: list[ft.Control] = []
+        if has_any_all_day:
+            ad_cells: list[ft.Control] = [
+                ft.Container(
+                    width=TIME_COL_W,
+                    alignment=ft.Alignment.TOP_RIGHT,
+                    padding=ft.Padding.only(right=10, top=6),
+                    content=txt("All day", 10.5, C.MUTED, ft.FontWeight.W_600),
+                )
+            ]
+            for idx, (d, ad_list) in enumerate(zip(days, all_day_per_day)):
+                is_today = d == self.today
+                ad_cells.append(ft.Container(
+                    expand=True,
+                    bgcolor=C.PRIMARY_FAINT if is_today else None,
+                    border=ft.Border.only(left=ft.BorderSide(1, C.GRID)) if idx else None,
+                    padding=ft.Padding.symmetric(horizontal=3, vertical=4),
+                    content=ft.Column([self.all_day_pill(t) for t in ad_list], spacing=3, tight=True),
+                ))
+            all_day_bar = [
+                ft.Container(
+                    border=ft.Border.only(top=ft.BorderSide(1, C.BORDER), bottom=ft.BorderSide(1, C.BORDER)),
+                    content=ft.Row(ad_cells, spacing=0, vertical_alignment=ft.CrossAxisAlignment.START),
+                )
+            ]
 
         time_col = ft.Column(
             [ft.Container(height=HOUR_H, alignment=ft.Alignment.TOP_RIGHT, padding=ft.Padding.only(right=10, top=0),
@@ -913,7 +1119,7 @@ class PlannerPage:
         now = datetime.now()
         now_h = now.hour + now.minute / 60
         cols = []
-        for idx, d in enumerate(days):
+        for idx, (d, tm_list) in enumerate(zip(days, timed_per_day)):
             is_today = d == self.today
             slots = ft.Column(
                 [ft.Container(height=HOUR_H, border=ft.Border.only(top=ft.BorderSide(1, C.GRID)), ink=True,
@@ -922,11 +1128,20 @@ class PlannerPage:
                 spacing=0,
             )
             events = []
-            day_tasks = sorted([t for t in self.tasks if t["day"] == d], key=lambda t: t["start"])
-            for t in day_tasks:
-                top = t["start"] * HOUR_H + 1
-                height = max(22, (t["end"] - t["start"]) * HOUR_H - 2)
-                events.append(self.event_block(t, top, height))
+            # Track end times of active overlapping lanes so simultaneous events stay visible & clickable.
+            lane_ends: list[float] = []
+            for t, sh, eh in tm_list:
+                lane = 0
+                while lane < len(lane_ends) and lane_ends[lane] > sh + 0.01:
+                    lane += 1
+                if lane == len(lane_ends):
+                    lane_ends.append(eh)
+                else:
+                    lane_ends[lane] = eh
+                top = sh * HOUR_H + 1
+                height = max(22, (eh - sh) * HOUR_H - 2)
+                left_inset = 3 + min(lane, 3) * 10
+                events.append(self.event_block(t, top, height, sh, eh, left_inset=left_inset))
             layers: list[ft.Control] = [slots, *events]
             if is_today:
                 layers.append(ft.Container(left=0, right=0, top=now_h * HOUR_H, height=2, bgcolor=C.DANGER))
@@ -943,7 +1158,7 @@ class PlannerPage:
             height=GRID_VIEW_H,
             spacing=0,
         )
-        return ft.Column([ft.Row(hdr, spacing=0), ft.Container(height=6), self.grid_scroll], spacing=0)
+        return ft.Column([ft.Row(hdr, spacing=0), *all_day_bar, ft.Container(height=6), self.grid_scroll], spacing=0)
 
     def build_month(self) -> ft.Control:
         a = self.anchor
@@ -956,13 +1171,20 @@ class PlannerPage:
             cells = []
             for d in wk:
                 in_m, is_t = d.month == a.month, d == self.today
-                day_tasks = sorted([t for t in self.tasks if t["day"] == d], key=lambda t: t["start"])
-                pills = [ft.Container(
-                    bgcolor=C.task(t["color"])["bg"], border_radius=5,
-                    padding=ft.Padding.symmetric(horizontal=6, vertical=2),
-                    content=txt(f"{fmt_hours(t['start'])} {t['title']}", 10.5, C.task(t["color"])["text"],
-                                ft.FontWeight.W_600, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                ) for t in day_tasks[:3]]
+                day_tasks = sorted(
+                    [t for t in self.tasks if _task_covers_day(t, d)],
+                    key=lambda t: (0 if t.get("all_day") else 1, t["start"]),
+                )
+                pills = []
+                for t in day_tasks[:3]:
+                    is_banner, sh, _ = _task_day_slice(t, d)
+                    label = t["title"] if is_banner else f"{fmt_hours(sh)} {t['title']}"
+                    pills.append(ft.Container(
+                        bgcolor=C.task(t["color"])["bg"], border_radius=5,
+                        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+                        content=txt(label, 10.5, C.task(t["color"])["text"],
+                                    ft.FontWeight.W_600, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ))
                 if len(day_tasks) > 3:
                     pills.append(txt(f"+{len(day_tasks) - 3} more", 10.5, C.MUTED))
                 cells.append(ft.Container(
@@ -990,14 +1212,15 @@ class PlannerPage:
             self.grid_scroll = None
             body = self.build_month()
         return card(ft.Column([self.cal_header(), ft.Container(height=16), body], spacing=0, tight=True),
-                    expand=True, radius=20, padding=ft.Padding.only(left=24, right=24, top=22, bottom=20))
+                    radius=20, padding=ft.Padding.only(left=20, right=20, top=20, bottom=18),
+                    col={"xs": 12, "xl": 8})
 
     # ------------------------------------------------------------ layout
     def sync_pill(self) -> ft.Control:
         g = state.GOOGLE
         email = g.get("google_email")
         if g.get("calendar_connected"):
-            label = f"Google Calendar synced ({email}) · Sync now" if email else "Google Calendar synced · Sync now"
+            tip = f"Connected as {email} — click to sync with Google Calendar now" if email else "Sync with Google Calendar now"
             return ft.Row(
                 [
                     ft.Container(
@@ -1008,9 +1231,10 @@ class PlannerPage:
                         ink=True,
                         padding=ft.Padding.symmetric(horizontal=14),
                         on_click=self.sync_now,
-                        tooltip="Click to sync events & tasks with Google Calendar now",
+                        tooltip=tip,
                         content=ft.Row(
-                            [ft.Icon(ft.Icons.SYNC, size=16, color=C.PRIMARY_TEXT), txt(label, 13, C.PRIMARY_TEXT, ft.FontWeight.W_600)],
+                            [ft.Icon(ft.Icons.SYNC, size=16, color=C.PRIMARY_TEXT),
+                             txt("Calendar synced · Sync now", 13, C.PRIMARY_TEXT, ft.FontWeight.W_600, no_wrap=True)],
                             spacing=6,
                             tight=True,
                         ),
@@ -1029,9 +1253,10 @@ class PlannerPage:
             return ft.Row(
                 [
                     secondary_button(
-                        f"Connect Google Calendar ({email})",
+                        "Connect Google Calendar",
                         lambda _: self.page.run_task(self.connect_calendar),
                         icon=ft.Icons.EVENT_AVAILABLE,
+                        tooltip=f"Connected account: {email}",
                     ),
                     icon_button(
                         ft.Icons.MANAGE_ACCOUNTS_OUTLINED,
@@ -1058,9 +1283,13 @@ class PlannerPage:
             header,
             ft.Column([
                 ft.Container(
-                    padding=ft.Padding.only(left=36, right=36, top=28, bottom=28),
-                    content=ft.Row([self.build_todo(), self.build_calendar()], spacing=24,
-                                   vertical_alignment=ft.CrossAxisAlignment.START),
+                    padding=ft.Padding.symmetric(horizontal=24, vertical=20),
+                    content=ft.ResponsiveRow(
+                        [self.build_todo(), self.build_calendar()],
+                        spacing=20,
+                        run_spacing=20,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
+                    ),
                 ),
             ], expand=True, scroll=ft.ScrollMode.AUTO, spacing=0),
         ], spacing=0, expand=True)
@@ -1076,7 +1305,7 @@ class PlannerPage:
             return
         hour = 7.0
         if self.view == "day":
-            day_tasks = [t["start"] for t in self.tasks if t["day"] == self.anchor]
+            day_tasks = [t["start"] for t in self.tasks if _task_covers_day(t, self.anchor) and not t.get("all_day")]
             if day_tasks:
                 hour = max(0.0, min(day_tasks) - 1)
         if self.anchor == self.today or self.view == "week":
