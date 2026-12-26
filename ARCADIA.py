@@ -243,7 +243,7 @@ class MiniTimer:
 
     # ------------------------------------------------------------ engine -> UI
     def _title(self) -> bool:
-        title = f"{ENGINE.clock} · {ENGINE.phase_label} — Arcadia" if ENGINE.active else "Arcadia"
+        title = f"{ENGINE.phase_label} — Arcadia" if ENGINE.active else "Arcadia"
         if title != self._last_title:
             self._last_title = title
             self.page.title = title
@@ -260,11 +260,6 @@ class MiniTimer:
                 (self.chip_clock if self.minimized else self.clock).update()
                 if not self.minimized:
                     self.bar.update()
-            except Exception:
-                pass
-        if ENGINE.remaining % 60 == 0 and self._title():
-            try:
-                self.page.update()
             except Exception:
                 pass
 
